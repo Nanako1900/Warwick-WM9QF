@@ -1,5 +1,6 @@
-"""Tests for the command-line interface (FR-6.11, NFR-3, T-CLI-01 ingest, T-CLI-03)."""
+"""Tests for the command-line interface (FR-6.11, NFR-3, T-CLI-01 to T-CLI-03)."""
 
+import csv
 import runpy
 import sqlite3
 from pathlib import Path
@@ -7,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from basket_analytics.config import CONFIG_ENV_VAR
-from basket_analytics.ui.cli import main
+from basket_analytics.storage.queries import QueryLibrary
+from basket_analytics.ui.cli import SUBCOMMANDS, main
 
 CONFIG_TEMPLATE = """\
 [paths]
@@ -37,10 +39,32 @@ sql_timeout_secs  = 2
 """
 
 
-def write_config(directory: Path, raw_csv: Path) -> Path:
+def write_config(directory: Path, raw_csv: Path, sql_row_limit: int = 1000) -> Path:
     path = directory / "config.toml"
-    path.write_text(CONFIG_TEMPLATE.format(raw_csv=raw_csv.as_posix()), encoding="utf-8")
+    text = CONFIG_TEMPLATE.format(raw_csv=raw_csv.as_posix()).replace(
+        "sql_row_limit     = 1000", f"sql_row_limit     = {sql_row_limit}"
+    )
+    path.write_text(text, encoding="utf-8")
     return path
+
+
+def ingested_config(directory: Path, raw_csv: Path, sql_row_limit: int = 1000) -> Path:
+    config = write_config(directory, raw_csv, sql_row_limit)
+    assert main(["--config", str(config), "ingest"]) == 0
+    return config
+
+
+def read_csv(path: Path) -> list[list[str]]:
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.reader(handle))
+
+
+def section(output: str, title: str) -> list[str]:
+    """The lines under a heading of the plain-text output, up to the next blank line."""
+    lines = output.splitlines()
+    start = next(index for index, line in enumerate(lines) if line.startswith(title))
+    end = next((i for i in range(start, len(lines)) if not lines[i].strip()), len(lines))
+    return lines[start + 1 : end]
 
 
 def test_cli_01_ingest_builds_database_and_outputs(
@@ -134,6 +158,8 @@ def test_missing_config_file_is_reported_without_traceback(
         (["frobnicate"], "invalid choice"),
         ([], "required"),
         (["--config"], "expected one argument"),
+        (["summary", "extra"], "unrecognized arguments"),
+        (["queries", "--bogus"], "unrecognized arguments"),
     ],
 )
 def test_cli_03_bad_usage_prints_usage_and_fails(
@@ -150,7 +176,10 @@ def test_cli_03_bad_usage_prints_usage_and_fails(
 
 def test_help_exits_cleanly(capsys: pytest.CaptureFixture[str]):
     assert main(["--help"]) == 0
-    assert "ingest" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    for subcommand in SUBCOMMANDS:
+        assert subcommand.name in out
+        assert subcommand.description in out
 
 
 def test_package_runs_as_a_module(monkeypatch: pytest.MonkeyPatch):
@@ -160,3 +189,178 @@ def test_package_runs_as_a_module(monkeypatch: pytest.MonkeyPatch):
         runpy.run_module("basket_analytics", run_name="__main__")
 
     assert exit_request.value.code == 0
+
+
+# --------------------------------------------------------------------------- queries
+
+SQL_EVIDENCE = Path("evidence") / "sql"
+EXPECTED_EVIDENCE = {
+    "named_queries.md",
+    "query_plans.csv",
+    *(f"{query.query_id}.csv" for query in QueryLibrary()),
+}
+
+
+def test_cli_01_queries_writes_the_appendix_files(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "queries"])
+
+    out = capsys.readouterr().out
+    evidence = tmp_path / SQL_EVIDENCE
+    assert exit_code == 0
+    assert {path.name for path in evidence.iterdir()} == EXPECTED_EVIDENCE
+    assert read_csv(evidence / "Q01.csv") == [
+        ["units", "basket_lines", "members", "items", "baskets", "first_date", "last_date"],
+        ["12", "11", "3", "5", "4", "2015-01-05", "2015-07-21"],
+    ]
+    assert read_csv(evidence / "Q02.csv")[:3] == [
+        ["item", "units", "baskets"],
+        ["milk", "4", "3"],
+        ["bread", "3", "3"],
+    ]
+    assert "Q14" in out
+    assert "named_queries.md" in out
+
+
+def test_queries_markdown_holds_every_query_from_the_library(tmp_path: Path, tiny_clean_csv: Path):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+
+    main(["--config", str(config), "queries"])
+
+    markdown = (tmp_path / SQL_EVIDENCE / "named_queries.md").read_text(encoding="utf-8")
+    for query in QueryLibrary():
+        assert f"## {query.query_id} {query.title}" in markdown
+        assert query.sql.strip() in markdown
+    assert "| milk | 4 | 3 |" in markdown
+    assert markdown.count("```text") == 3
+    assert "SEARCH" in markdown
+
+
+def test_query_plans_cover_member_date_and_item_retrieval(tmp_path: Path, tiny_clean_csv: Path):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+
+    main(["--config", str(config), "queries"])
+
+    rows = read_csv(tmp_path / SQL_EVIDENCE / "query_plans.csv")
+    assert rows[0] == ["plan", "id", "parent", "detail"]
+    assert {row[0] for row in rows[1:]} == {
+        "Retrieval by member",
+        "Retrieval by date range",
+        "Retrieval by item",
+    }
+
+
+def test_queries_report_rows_cut_at_the_consoles_limit(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv, sql_row_limit=2)
+    capsys.readouterr()
+
+    assert main(["--config", str(config), "queries"]) == 0
+
+    out = capsys.readouterr().out
+    evidence = tmp_path / SQL_EVIDENCE
+    assert len(read_csv(evidence / "Q06.csv")) == 1 + 2
+    assert "truncated" in next(line for line in out.splitlines() if "Q06" in line)
+    markdown = (evidence / "named_queries.md").read_text(encoding="utf-8")
+    assert "limit of 2 rows" in markdown
+
+
+def test_queries_are_recorded_in_the_activity_log(tmp_path: Path, tiny_clean_csv: Path):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+
+    main(["--config", str(config), "queries"])
+
+    log = (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+    assert "operation=queries" in log
+    assert "14 queries" in log
+
+
+def test_unwritable_evidence_directory_gives_one_line(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    (tmp_path / "evidence").write_text("a file where the directory should be", encoding="utf-8")
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "queries"])
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert err.startswith("Error: Cannot write the SQL evidence")
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("command", ["queries", "summary"])
+def test_reading_before_any_import_says_no_data_yet(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str], command: str
+):
+    config = write_config(tmp_path, tiny_clean_csv)
+
+    exit_code = main(["--config", str(config), command])
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert err.startswith("Error: No data has been imported yet")
+    assert len(err.strip().splitlines()) == 1
+    assert "Traceback" not in err
+    assert not (tmp_path / "data").exists()
+    assert not (tmp_path / "evidence").exists()
+    assert "result=failure" in (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- summary
+
+
+def test_cli_02_summary_prints_overview_and_rankings(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "summary"])
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    overview = {line.split()[0]: line.split()[-1] for line in section(out, "Dataset overview")}
+    assert overview["Units"] == "12"
+    assert overview["Baskets"] == "4"
+    top = section(out, "Most purchased items")
+    assert top[0].split() == ["item", "units", "baskets"]
+    assert [line.split()[0] for line in top[1:]] == ["milk", "bread", "butter", "eggs", "jam"]
+    bottom = section(out, "Least purchased items")
+    assert [line.split()[0] for line in bottom[1:]] == ["jam", "butter", "eggs", "bread", "milk"]
+    members = section(out, "Most active members")
+    assert [line.split() for line in members[1:]] == [
+        ["1", "2", "7"],
+        ["2", "1", "4"],
+        ["3", "1", "1"],
+    ]
+
+
+def test_summary_tables_are_aligned(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    capsys.readouterr()
+
+    main(["--config", str(config), "summary"])
+
+    out = capsys.readouterr().out
+    for title in ["Dataset overview", "Most purchased items", "Most active members"]:
+        assert len({len(line) for line in section(out, title)}) == 1, title
+
+
+def test_summary_is_recorded_in_the_activity_log(tmp_path: Path, tiny_clean_csv: Path):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+
+    main(["--config", str(config), "summary"])
+
+    log = (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+    assert "operation=summary" in log
+    assert "result=success" in log

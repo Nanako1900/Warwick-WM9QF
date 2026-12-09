@@ -1,8 +1,9 @@
-"""Tests for DatabaseManager and the schema (FR-3.1, FR-3.10, T-DB-01 to T-DB-04, T-DB-06)."""
+"""Tests for DatabaseManager (FR-3.1, FR-3.10, T-DB-01 to 04, T-DB-06) and open_restricted."""
 
 import functools
 import sqlite3
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,14 @@ from basket_analytics.exceptions import (
     RecordConflictError,
     StorageError,
 )
-from basket_analytics.storage.database import DatabaseManager, translate_errors
+from basket_analytics.storage.database import (
+    DENIED_FUNCTIONS,
+    MAX_ATTACHED_DATABASES,
+    RESTRICTED_ACTIONS,
+    DatabaseManager,
+    restricted_authorizer,
+    translate_errors,
+)
 
 
 def schema_objects(database: DatabaseManager) -> list[tuple[str, str]]:
@@ -268,3 +276,124 @@ def test_only_create_schema_creates_the_file(tmp_path: Path):
 def test_existing_path_that_is_not_a_file_cannot_be_read(tmp_path: Path):
     with pytest.raises(StorageError, match="Cannot open"), DatabaseManager(tmp_path).connection():
         pass
+
+
+# --------------------------------------------------------------------------- open_restricted
+
+RESTRICTED_TIMEOUT_SECS = 2.0
+SHORT_TIMEOUT_SECS = 0.2
+TIMEOUT_GRACE_SECS = 1.5  # absorbs a slow test machine; the limit is checked far more often
+ENDLESS_COUNT = (
+    "WITH RECURSIVE forever(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM forever) "
+    "SELECT COUNT(*) FROM forever"
+)
+
+
+def test_restricted_connection_is_read_only_without_the_authorizer(tmp_db: DatabaseManager):
+    with tmp_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as connection:
+        connection.set_authorizer(None)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            connection.execute("INSERT INTO members (member_id) VALUES (1)")
+
+
+def test_restricted_connection_allows_no_attached_database(tmp_db: DatabaseManager):
+    other = tmp_db.path.parent / "other.db"
+    with tmp_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as connection:
+        assert connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED) == MAX_ATTACHED_DATABASES == 0
+        connection.set_authorizer(None)  # the limit is a second, independent defence
+        with pytest.raises(sqlite3.OperationalError, match="too many attached databases"):
+            connection.execute("ATTACH DATABASE ? AS other", (str(other),))
+
+    assert not other.exists()
+
+
+def test_restricted_connection_reads_but_has_the_authorizer(loaded_db: DatabaseManager):
+    with loaded_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM v_basket_lines").fetchone() == (11,)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            connection.execute("PRAGMA foreign_keys")
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            connection.execute("BEGIN")
+
+
+def test_restricted_connection_refuses_load_extension_even_when_the_driver_allows_it(
+    tmp_db: DatabaseManager,
+):
+    with tmp_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as connection:
+        if not hasattr(connection, "enable_load_extension"):
+            pytest.skip("this Python was built without extension loading")
+        connection.enable_load_extension(True)
+        with pytest.raises(sqlite3.OperationalError, match="not authorized to use function"):
+            connection.execute("SELECT load_extension('libnothing')")
+
+
+def test_restricted_connection_stops_statements_at_the_time_limit(tmp_db: DatabaseManager):
+    with tmp_db.open_restricted(SHORT_TIMEOUT_SECS) as connection:
+        start = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="interrupted") as stop:
+            connection.execute(ENDLESS_COUNT).fetchone()
+
+    assert time.monotonic() - start < SHORT_TIMEOUT_SECS + TIMEOUT_GRACE_SECS
+    assert stop.value.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT
+
+
+def test_restricted_connections_are_new_and_closed_after_use(tmp_db: DatabaseManager):
+    with tmp_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as first:
+        pass
+    with tmp_db.open_restricted(RESTRICTED_TIMEOUT_SECS) as second:
+        pass
+
+    assert first is not second
+    for connection in (first, second):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
+
+
+def test_restricted_connection_needs_an_imported_database(tmp_path: Path):
+    database = DatabaseManager(tmp_path / "data" / "basket.db")
+
+    with (
+        pytest.raises(StorageError, match="No data has been imported"),
+        database.open_restricted(RESTRICTED_TIMEOUT_SECS),
+    ):
+        pass
+
+    assert not (tmp_path / "data").exists()
+
+
+ALLOWED_ACTIONS = {
+    sqlite3.SQLITE_SELECT,
+    sqlite3.SQLITE_READ,
+    sqlite3.SQLITE_FUNCTION,
+    sqlite3.SQLITE_RECURSIVE,
+}
+# Action codes run from 0 to SQLITE_RECURSIVE (33); 0 is no longer used by SQLite.
+EVERY_ACTION = range(sqlite3.SQLITE_RECURSIVE + 1)
+
+
+def test_authorizer_allows_exactly_the_four_reading_actions():
+    assert RESTRICTED_ACTIONS == ALLOWED_ACTIONS
+    for action in ALLOWED_ACTIONS:
+        assert restricted_authorizer(action, "items", "name", "main", None) == sqlite3.SQLITE_OK
+    for action in set(EVERY_ACTION) - ALLOWED_ACTIONS:
+        assert restricted_authorizer(action, "items", None, "main", None) == sqlite3.SQLITE_DENY
+
+
+def test_authorizer_allows_reading_the_schema_table():
+    decision = restricted_authorizer(sqlite3.SQLITE_READ, "sqlite_master", "sql", "main", None)
+
+    assert decision == sqlite3.SQLITE_OK
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_FUNCTIONS))
+def test_authorizer_refuses_functions_that_reach_outside_the_data(name: str):
+    for spelling in (name, name.upper()):
+        decision = restricted_authorizer(sqlite3.SQLITE_FUNCTION, None, spelling, None, None)
+        assert decision == sqlite3.SQLITE_DENY
+
+
+@pytest.mark.parametrize("name", ["count", "upper", "lag", "strftime", "json_extract", "round"])
+def test_authorizer_allows_ordinary_functions(name: str):
+    assert (
+        restricted_authorizer(sqlite3.SQLITE_FUNCTION, None, name, None, None) == sqlite3.SQLITE_OK
+    )
