@@ -57,7 +57,7 @@ def analytics(loaded_db: DatabaseManager) -> BasketAnalytics:
 
 
 def read_csv(path: Path) -> pd.DataFrame:
-    return pd.read_csv(path, float_precision="round_trip")
+    return pd.read_csv(path)  # pandas 3 parses floats exactly by default
 
 
 # ------------------------------------------------------------------------------- T-EXP-01

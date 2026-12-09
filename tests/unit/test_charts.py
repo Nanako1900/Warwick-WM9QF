@@ -8,15 +8,20 @@ non-empty PNG, and never raise on empty data.
 import ast
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pytest
+from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 from matplotlib.text import Text
 
+from basket_analytics.algorithms.familywise import SignificanceState
 from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
@@ -24,28 +29,15 @@ from basket_analytics.config import AnalyticsSettings
 from basket_analytics.exceptions import ExportError, InvalidInputError
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
+from basket_analytics.visualisation import network, null_model, style
 from basket_analytics.visualisation.charts import CHART_FILES, VisualisationService
-from basket_analytics.visualisation.network import MAX_EDGE_WIDTH, circular_layout, edge_widths
-from basket_analytics.visualisation.null_model import OBSERVED_LABEL, THRESHOLD_LABEL
-from basket_analytics.visualisation.style import (
-    CHART_DPI,
-    CM_PER_INCH,
-    FIGURE_WIDTH_CM,
-    NO_DATA_MESSAGE,
-)
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-VISUALISATION_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "basket_analytics" / "visualisation"
-)
+VISUALISATION_DIR = Path(style.__file__).resolve().parent
 FORBIDDEN_WORDS = ("sales", "revenue", "profit", "turnover")
 
 SETTINGS = AnalyticsSettings(
-    default_top_n=3,
-    default_metric="lift",
-    min_pair_count=1,
-    network_min_weight=2,
-    bfs_min_weight=1,
+    default_top_n=3, default_metric="lift", min_pair_count=1, network_min_weight=2, bfs_min_weight=1
 )
 
 ChartBuilder = Callable[[VisualisationService, ValidationResult | None], Figure]
@@ -107,14 +99,21 @@ def assert_labelled(figure: Figure) -> None:
 
 
 def assert_png(path: Path) -> None:
-    assert path.is_file()
     content = path.read_bytes()
     assert content.startswith(PNG_SIGNATURE)
     assert len(content) > len(PNG_SIGNATURE)
 
 
 def shows_no_data(figure: Figure) -> bool:
-    return any(NO_DATA_MESSAGE in text for text in texts_of(figure))
+    return any(style.NO_DATA_MESSAGE in text for text in texts_of(figure))
+
+
+def bars(axes: Axes) -> list[Rectangle]:
+    return [patch for patch in axes.patches if isinstance(patch, Rectangle)]
+
+
+def values(data: object) -> list[float]:
+    return [float(value) for value in np.asarray(data)]
 
 
 # ------------------------------------------------------------------------------- T-VIS-01
@@ -152,25 +151,30 @@ def test_wording_describes_purchasing_not_sales(
 
 
 @pytest.mark.parametrize("chart", list(CHARTS))
-def test_every_chart_has_the_print_width(
+def test_every_chart_has_its_print_width(
     chart: str, service: VisualisationService, validation: ValidationResult
 ):
     width, _ = CHARTS[chart](service, validation).get_size_inches()
 
-    assert width == pytest.approx(FIGURE_WIDTH_CM / CM_PER_INCH)
+    # CH-5 is printed wider so that 29 item names leave room for the circle (network.py).
+    expected = network.NETWORK_WIDTH_CM if chart == "CH-5" else style.FIGURE_WIDTH_CM
+    assert width == pytest.approx(expected / style.CM_PER_INCH)
 
 
-def test_saved_png_uses_the_chart_resolution(service: VisualisationService, tmp_path: Path):
-    figure = service.top_items()
-    path = VisualisationService.save(figure, tmp_path / "ch1.png")
+def test_ch5_names_fit_inside_the_plot(service: VisualisationService):
+    figure = service.cooccurrence_network(min_weight=1)
+    figure.draw_without_rendering()  # lays the figure out at its own resolution
+    axes = figure.axes[0]
+    plot = axes.get_window_extent()
 
-    width_inches, _ = figure.get_size_inches()
-    # PNG header: width is the big-endian integer at bytes 16 to 19 of the IHDR chunk.
-    width_pixels = int.from_bytes(path.read_bytes()[16:20], "big")
-    assert width_pixels == pytest.approx(width_inches * CHART_DPI, abs=1)
+    for label in axes.texts:
+        box = label.get_window_extent()
+        assert plot.x0 - 1 <= box.x0 <= box.x1 <= plot.x1 + 1, label.get_text()
+        assert plot.y0 - 1 <= box.y0 <= box.y1 <= plot.y1 + 1, label.get_text()
 
 
 def test_no_module_uses_pyplot_global_state():
+    assert {path.name for path in VISUALISATION_DIR.glob("*.py")} >= {"charts.py", "style.py"}
     for path in VISUALISATION_DIR.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -187,7 +191,7 @@ def test_no_module_uses_pyplot_global_state():
 def test_ch1_top_items_are_horizontal_bars_best_first(service: VisualisationService):
     axes = service.top_items().axes[0]
 
-    assert [patch.get_width() for patch in axes.patches] == [4, 3, 2]  # default_top_n = 3
+    assert [patch.get_width() for patch in bars(axes)] == [4, 3, 2]  # default_top_n = 3
     assert [label.get_text() for label in axes.get_yticklabels()] == ["milk", "bread", "butter"]
     assert axes.yaxis_inverted()  # the first item is drawn at the top
 
@@ -201,17 +205,29 @@ def test_ch1_and_ch4_accept_another_n(service: VisualisationService):
 
 def test_ch2_monthly_baskets_is_a_line(service: VisualisationService):
     axes = service.monthly_baskets().axes[0]
-    line = axes.get_lines()[0]
 
-    assert list(line.get_ydata()) == [3, 1]  # 2015-01: 3 baskets, 2015-07: 1
+    assert values(axes.get_lines()[0].get_ydata()) == [3, 1]  # 2015-01: 3 baskets, 2015-07: 1
     assert axes.get_ylim()[0] == 0
+
+
+def test_ch2_with_one_month_labels_it_once(loaded_db: DatabaseManager):
+    BasketRepository(loaded_db).delete_basket(4)  # the only July basket
+
+    axes = make_service(loaded_db).monthly_baskets().axes[0]
+
+    assert values(axes.get_lines()[0].get_ydata()) == [3]
+    assert [text.get_text() for text in axes.texts] == ["3"]
+
+
+def test_values_have_short_readable_labels():
+    cases = (math.nan, math.inf, -math.inf, 204.0, 1.4466153)
+    expected = ["undefined", "+∞", "\N{MINUS SIGN}∞", "204", "1.447"]
+    assert [null_model.format_value(value) for value in cases] == expected
 
 
 def test_ch3_basket_sizes_are_bars_per_size(service: VisualisationService):
     axes = service.basket_sizes().axes[0]
-    heights = {
-        round(patch.get_x() + patch.get_width() / 2): patch.get_height() for patch in axes.patches
-    }
+    heights = {round(bar.get_x() + bar.get_width() / 2): bar.get_height() for bar in bars(axes)}
 
     assert heights == {1: 1, 3: 2, 4: 1}
 
@@ -219,7 +235,7 @@ def test_ch3_basket_sizes_are_bars_per_size(service: VisualisationService):
 def test_ch4_top_members_are_labelled_by_member(service: VisualisationService):
     axes = service.top_members().axes[0]
 
-    assert [patch.get_width() for patch in axes.patches] == [2, 1, 1]
+    assert [patch.get_width() for patch in bars(axes)] == [2, 1, 1]
     labels = [label.get_text() for label in axes.get_yticklabels()]
     assert labels == ["Member 1", "Member 2", "Member 3"]
 
@@ -230,25 +246,21 @@ def test_ch5_network_draws_only_edges_at_or_above_the_threshold(service: Visuali
 
     # (bread, butter) 2, (butter, milk) 2, (bread, milk) 3; drawn lightest first.
     assert len(edges.get_segments()) == 3
-    assert list(edges.get_linewidths()) == pytest.approx(
-        [MAX_EDGE_WIDTH * 2 / 3, MAX_EDGE_WIDTH * 2 / 3, MAX_EDGE_WIDTH]
+    assert values(edges.get_linewidth()) == pytest.approx(
+        [network.MAX_EDGE_WIDTH * 2 / 3, network.MAX_EDGE_WIDTH * 2 / 3, network.MAX_EDGE_WIDTH]
     )
-    assert {text.get_text() for text in axes.texts} >= {"bread", "butter", "milk"}
-    assert "eggs" not in {text.get_text() for text in axes.texts}
+    assert {text.get_text() for text in axes.texts} == {"bread", "butter", "milk"}  # not eggs
 
 
-def test_ch5_threshold_can_be_overridden(service: VisualisationService):
-    axes = service.cooccurrence_network(min_weight=1).axes[0]
-    edges = next(c for c in axes.collections if isinstance(c, LineCollection))
+@pytest.mark.parametrize(("min_weight", "drawn"), [(1, 8), (4, 0)])  # 8 pairs, the heaviest 3
+def test_ch5_threshold_can_be_overridden(
+    service: VisualisationService, min_weight: int, drawn: int
+):
+    figure = service.cooccurrence_network(min_weight=min_weight)
+    lines = [c for c in figure.axes[0].collections if isinstance(c, LineCollection)]
 
-    assert len(edges.get_segments()) == 8  # every pair in tests/fixtures/README.md (Q08)
-
-
-def test_ch5_without_heavy_enough_edges_says_so(service: VisualisationService):
-    figure = service.cooccurrence_network(min_weight=4)
-
-    assert shows_no_data(figure)
-    assert_labelled(figure)
+    assert sum(len(c.get_segments()) for c in lines) == drawn
+    assert shows_no_data(figure) == (drawn == 0)
 
 
 def test_ch6_weekday_baskets(service: VisualisationService):
@@ -256,12 +268,12 @@ def test_ch6_weekday_baskets(service: VisualisationService):
 
     # 2015-01-05 and 2015-01-12 are Mondays (2 + 1 baskets), 2015-07-21 is a Tuesday.
     assert date(2015, 1, 5).weekday() == date(2015, 1, 12).weekday() == 0
-    assert [patch.get_height() for patch in axes.patches] == [3, 1, 0, 0, 0, 0, 0]
+    assert [patch.get_height() for patch in bars(axes)] == [3, 1, 0, 0, 0, 0, 0]
     assert [label.get_text() for label in axes.get_xticklabels()][:2] == ["Mon", "Tue"]
 
 
 def observed_lines(axes_lines: list[Line2D], label: str) -> list[float]:
-    return [float(line.get_xdata()[0]) for line in axes_lines if line.get_label() == label]
+    return [values(line.get_xdata())[0] for line in axes_lines if line.get_label() == label]
 
 
 def test_ch7_marks_the_real_value_of_each_global_indicator(
@@ -272,25 +284,31 @@ def test_ch7_marks_the_real_value_of_each_global_indicator(
 
     assert len(panels) == len(validation.comparisons) + 1
     for axes, comparison in zip(panels, validation.comparisons, strict=False):
-        assert observed_lines(axes.get_lines(), OBSERVED_LABEL) == [comparison.observed]
-        assert sum(patch.get_height() for patch in axes.patches) == validation.repetitions
+        assert observed_lines(axes.get_lines(), null_model.OBSERVED_LABEL) == [comparison.observed]
+        assert sum(patch.get_height() for patch in bars(axes)) == validation.repetitions
     assert str(validation.repetitions) in figure.get_suptitle()
 
 
+@pytest.mark.parametrize("variant", ["as computed", "no real frequent pair", "infinite real z"])
 def test_ch7_family_panel_marks_the_largest_frequent_z_and_the_threshold(
-    service: VisualisationService, validation: ValidationResult
+    service: VisualisationService, validation: ValidationResult, variant: str
 ):
+    deviations = validation.pair_deviations  # three frequent pairs (min_pair_count 2)
+    if variant != "as computed":
+        state = None if variant == "no real frequent pair" else SignificanceState.BEYOND_CHANCE
+        deviations = tuple(replace(d, z_score=math.inf, frequent_state=state) for d in deviations)
+    validation = replace(validation, pair_deviations=deviations)
     axes = service.observed_vs_shuffled(validation).axes[-1]
-    frequent = [d.z_score for d in validation.pair_deviations if d.frequent_state is not None]
-    finite_maxima = [z for z in validation.frequent_pairs.maxima if math.isfinite(z)]
+    frequent = [d.z_score for d in deviations if d.frequent_state is not None]
 
-    expected_observed = [max(frequent)] if math.isfinite(max(frequent)) else []
-    assert observed_lines(axes.get_lines(), OBSERVED_LABEL) == expected_observed
+    expected = [max(frequent)] if frequent and math.isfinite(max(frequent)) else []
+    assert observed_lines(axes.get_lines(), null_model.OBSERVED_LABEL) == expected
     upper = validation.frequent_pairs.upper
-    assert observed_lines(axes.get_lines(), THRESHOLD_LABEL) == (
+    assert observed_lines(axes.get_lines(), null_model.THRESHOLD_LABEL) == (
         [upper] if math.isfinite(upper) else []
     )
-    assert sum(patch.get_height() for patch in axes.patches) == len(finite_maxima)
+    finite_maxima = [z for z in validation.frequent_pairs.maxima if math.isfinite(z)]
+    assert sum(patch.get_height() for patch in bars(axes)) == len(finite_maxima)
 
 
 def test_ch7_on_a_result_without_any_pair_does_not_raise(
@@ -313,11 +331,17 @@ def test_ch7_without_a_validation_asks_for_one(service: VisualisationService):
 # ---------------------------------------------------------------------------- saving
 
 
-def test_save_creates_missing_directories(service: VisualisationService, tmp_path: Path):
+def test_save_creates_directories_and_uses_the_chart_resolution(
+    service: VisualisationService, tmp_path: Path
+):
+    figure = service.basket_sizes()
     target = tmp_path / "a" / "b" / "chart.png"
 
-    assert VisualisationService.save(service.basket_sizes(), target) == target
+    assert VisualisationService.save(figure, target) == target
     assert_png(target)
+    # PNG header: the width is the big-endian integer at bytes 16 to 19 (IHDR chunk).
+    width_pixels = int.from_bytes(target.read_bytes()[16:20], "big")
+    assert width_pixels == pytest.approx(figure.get_size_inches()[0] * style.CHART_DPI, abs=1)
 
 
 def test_save_reports_io_failure_with_the_path(service: VisualisationService, tmp_path: Path):
@@ -332,10 +356,18 @@ def test_save_reports_io_failure_with_the_path(service: VisualisationService, tm
 def test_save_all_writes_every_chart_with_stable_names(
     service: VisualisationService, validation: ValidationResult, tmp_path: Path
 ):
-    written = service.save_all(tmp_path / "charts", validation)
+    written = service.save_all(tmp_path, validation)
 
-    assert list(written) == [f"CH-{number}" for number in range(1, 8)]
-    assert written == {chart: tmp_path / "charts" / name for chart, name in CHART_FILES.items()}
+    assert written == {
+        "CH-1": tmp_path / "ch1_top_items.png",
+        "CH-2": tmp_path / "ch2_monthly_baskets.png",
+        "CH-3": tmp_path / "ch3_basket_sizes.png",
+        "CH-4": tmp_path / "ch4_top_members.png",
+        "CH-5": tmp_path / "ch5_cooccurrence_network.png",
+        "CH-6": tmp_path / "ch6_weekday_baskets.png",
+        "CH-7": tmp_path / "ch7_observed_vs_shuffled.png",
+    }
+    assert list(written) == list(CHART_FILES)
     for path in written.values():
         assert_png(path)
 
@@ -343,45 +375,25 @@ def test_save_all_writes_every_chart_with_stable_names(
 def test_save_all_without_validation_still_writes_ch7(
     empty_service: VisualisationService, tmp_path: Path
 ):
-    written = empty_service.save_all(tmp_path)
-
-    assert len(written) == len(CHART_FILES)
-    assert_png(written["CH-7"])
-
-
-def test_chart_file_names_are_stable():
-    assert CHART_FILES == {
-        "CH-1": "ch1_top_items.png",
-        "CH-2": "ch2_monthly_baskets.png",
-        "CH-3": "ch3_basket_sizes.png",
-        "CH-4": "ch4_top_members.png",
-        "CH-5": "ch5_cooccurrence_network.png",
-        "CH-6": "ch6_weekday_baskets.png",
-        "CH-7": "ch7_observed_vs_shuffled.png",
-    }
+    assert_png(empty_service.save_all(tmp_path)["CH-7"])
 
 
 # ---------------------------------------------------------------------- layout helpers
 
 
 def test_circular_layout_spaces_nodes_evenly_clockwise_from_the_top():
-    positions = circular_layout(["a", "b", "c", "d"])
+    positions = network.circular_layout(["a", "b", "c", "d"])
 
     assert positions["a"] == pytest.approx((0.0, 1.0))
     assert positions["b"] == pytest.approx((1.0, 0.0))  # clockwise: next is on the right
     assert positions["c"] == pytest.approx((0.0, -1.0))
     assert positions["d"] == pytest.approx((-1.0, 0.0))
-    for x, y in positions.values():
-        assert math.hypot(x, y) == pytest.approx(1.0)
-
-
-def test_circular_layout_edge_cases():
-    assert circular_layout([]) == {}
-    assert circular_layout(["only"]) == {"only": pytest.approx((0.0, 1.0))}
+    assert network.circular_layout([]) == {}
+    assert network.circular_layout(["only"]) == {"only": pytest.approx((0.0, 1.0))}
 
 
 def test_edge_widths_are_proportional_to_weight():
-    assert edge_widths([50, 100, 200]) == pytest.approx(
-        [MAX_EDGE_WIDTH / 4, MAX_EDGE_WIDTH / 2, MAX_EDGE_WIDTH]
+    assert network.edge_widths([50, 100, 200]) == pytest.approx(
+        [network.MAX_EDGE_WIDTH / 4, network.MAX_EDGE_WIDTH / 2, network.MAX_EDGE_WIDTH]
     )
-    assert edge_widths([]) == []
+    assert network.edge_widths([]) == []
