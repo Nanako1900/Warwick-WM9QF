@@ -10,6 +10,7 @@ the hypergeometric comparator and every observed figure are deterministic and as
 """
 
 import csv
+import math
 import statistics
 from collections import defaultdict
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 import networkx as nx
 import pytest
 
+from basket_analytics.algorithms.familywise import NOMINAL_Z, SignificanceState
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
 from basket_analytics.algorithms.metrics import CountMetric, LiftMetric
 from basket_analytics.algorithms.recommend import (
@@ -29,6 +31,7 @@ from basket_analytics.algorithms.recommend import (
 )
 from basket_analytics.algorithms.significance import hypergeometric_comparison
 from basket_analytics.algorithms.validation import (
+    LOWER_PERCENTILE,
     UPPER_PERCENTILE,
     AssociationValidator,
     RawRow,
@@ -286,18 +289,54 @@ def test_lift_indicators_lie_inside_the_shuffle_distribution(basket_validation: 
     assert comparisons["pairs"].percentile <= UPPER_PERCENTILE
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "docs/05 §3.3 (T-STAT-05) expects all three indicators between the 2.5th and 97.5th "
-        "percentiles. Measured with this validator (seed 20261209, R = 200): 204 pairs with "
-        "count >= 30 against 205-234 in the shuffles, percentile 0.0; the pair count lies just "
-        "below the shuffle range, as docs/04 §7.2 itself reports (204 against 208-223). The "
-        "two lift indicators are inside the band (percentiles 25.0 and 87.5)."
-    ),
-)
-def test_all_three_indicators_inside_the_band_as_documented(basket_validation: ValidationResult):
-    assert all(comparison.within_chance for comparison in basket_validation.comparisons)
+def test_pair_count_lies_below_the_shuffle_band(basket_validation: ValidationResult):
+    # docs/05 §3.3 expected all three indicators inside the band; measured with R = 200 the
+    # real 204 pairs lie below every shuffle (205-234), so the real data have fewer heavy pairs
+    # than chance, not more.
+    pairs = next(c for c in basket_validation.comparisons if c.name == "pairs")
+
+    assert pairs.observed < pairs.shuffled_min
+    assert pairs.percentile < LOWER_PERCENTILE
+
+
+def test_basket_composition_explains_the_missing_heavy_pairs(basket_validation: ValidationResult):
+    # Revision 1 hypothesis: more within-basket repeats in the real data, hence fewer lines and
+    # fewer co-occurrences. Measured the other way round: the real data have FEWER repeats and
+    # MORE distinct lines and edges than a typical shuffle, an ordinary total edge weight, and
+    # less weight in the heavy pairs: the co-occurrences are spread over more pairs.
+    composition = {c.name: c for c in basket_validation.composition}
+
+    assert [composition[name].observed for name in composition] == [
+        38_006,
+        37_686,
+        759,
+        6_260,
+        11_444,
+    ]
+    assert composition["merged_duplicates"].percentile < 50
+    assert composition["distinct_lines"].percentile > 50
+    assert composition["edges"].percentile > 50
+    assert composition["edge_weight"].within_chance
+    assert composition["frequent_pair_weight"].percentile < 50
+
+
+def test_family_wise_thresholds(basket_validation: ValidationResult):
+    # Among all pairs that occur, some rare pair occurs in one shuffle and in no other, so its
+    # leave-one-out z is infinite and no positive deviation can ever be beyond chance.
+    assert basket_validation.all_pairs.upper == math.inf
+    assert not any(
+        d.state is SignificanceState.BEYOND_CHANCE and d.z_score > 0
+        for d in basket_validation.pair_deviations
+    )
+    frequent = basket_validation.frequent_pairs
+    assert NOMINAL_Z < frequent.upper < math.inf
+    assert -math.inf < frequent.lower < -NOMINAL_Z
+    # curd-sausage is unusual by the nominal rule in both families; whether it passes the
+    # family-wise value depends on R (beyond chance at R = 200, not at R = 50), so only the
+    # nominal result is asserted here.
+    curd_sausage = basket_validation.deviation("curd", "sausage")
+    assert curd_sausage.state is SignificanceState.NOMINALLY_UNUSUAL
+    assert curd_sausage.frequent_state is not SignificanceState.WITHIN_CHANCE
 
 
 def test_hypergeometric_comparator_at_basket_level(
@@ -313,7 +352,7 @@ def test_hypergeometric_comparator_at_basket_level(
 
 
 def test_hypergeometric_comparator_at_member_level(member_rows: list[RawRow]):
-    validator = AssociationValidator(repetitions=2, seed=NULL_MODEL_SEED, comparator_repetitions=2)
+    validator = AssociationValidator(repetitions=3, seed=NULL_MODEL_SEED, comparator_repetitions=2)
     result = validator.validate(member_rows)
 
     assert (result.comparator.positive_count, result.comparator.negative_count) == (46, 0)

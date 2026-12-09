@@ -1,0 +1,201 @@
+"""Tests for the family-wise (max-T) thresholds of the per-pair z-scores (docs/04 §7.4).
+
+Hand-worked example: three shuffles in which the pair (a, b) shares 2, 1 and 3 baskets.
+
+    Over all three shuffles: mean 2, sample sd sqrt(((2-2)^2 + (1-2)^2 + (3-2)^2) / 2) = 1.
+    Leave one out:
+        shuffle 1 (w = 2) against {1, 3}: mean 2,   sd sqrt(2)       -> z = 0
+        shuffle 2 (w = 1) against {2, 3}: mean 2.5, sd sqrt(0.5)     -> z = -1.5 / 0.7071 = -2.1213
+        shuffle 3 (w = 3) against {2, 1}: mean 1.5, sd sqrt(0.5)     -> z = +1.5 / 0.7071 = +2.1213
+    With one pair, each shuffle's maximum and minimum equal its z-score. Nearest rank with
+    R = 3: the 95th percentile is the ceil(2.85) = 3rd smallest maximum, the 5th percentile
+    the ceil(0.15) = 1st smallest minimum.
+"""
+
+import math
+import random
+from fractions import Fraction
+
+import pytest
+
+from basket_analytics.algorithms.familywise import (
+    NOMINAL_Z,
+    FamilyThresholds,
+    ShuffleWeights,
+    SignificanceState,
+    nearest_rank,
+)
+from basket_analytics.algorithms.graph import CooccurrenceGraph
+from basket_analytics.algorithms.validation import AssociationValidator, RawRow
+from basket_analytics.exceptions import InvalidInputError
+
+ROOT_HALF = math.sqrt(0.5)
+
+
+def recorded(*pair_weights: int) -> ShuffleWeights:
+    """One shuffle per weight, in which a and b share that many baskets (plus lone items)."""
+    weights = ShuffleWeights()
+    for weight in pair_weights:
+        weights.add(CooccurrenceGraph.from_baskets([["a", "b"]] * weight + [["a"], ["b"]]))
+    return weights
+
+
+def thresholds(upper: float, lower: float) -> FamilyThresholds:
+    return FamilyThresholds(min_count=1, upper=upper, lower=lower, maxima=(), minima=())
+
+
+def exchangeable_rows(seed: int) -> list[RawRow]:
+    """12 items x 150 rows dealt at random into 600 baskets of 3 rows: no association."""
+    rng = random.Random(seed)  # noqa: S311 - reproducible test data, not cryptography
+    items = [f"item {number:02d}" for number in range(12) for _ in range(150)]
+    rng.shuffle(items)
+    return [(f"b{index // 3:03d}", item) for index, item in enumerate(items)]
+
+
+def planted_rows() -> list[RawRow]:
+    """300 baskets of two random items; every fifth also holds both nachos and salsa."""
+    rng = random.Random(11)  # noqa: S311 - reproducible test data, not cryptography
+    background = [f"item {number:02d}" for number in range(10)]
+    rows: list[RawRow] = []
+    for basket in range(300):
+        items = rng.sample(background, 2) + (["nachos", "salsa"] if basket % 5 == 0 else [])
+        rows += [(f"b{basket:03d}", item) for item in items]
+    return rows
+
+
+# --------------------------------------------------------------------------- statistics
+
+
+def test_statistics_over_all_shuffles():
+    weights = recorded(2, 1, 3)
+
+    assert weights.count == 3
+    assert weights.statistics("a", "b") == pytest.approx((2.0, 1.0))
+    assert weights.statistics("b", "a") == pytest.approx((2.0, 1.0))
+    assert weights.statistics("a", "z") == (0.0, 0.0)  # never seen in any shuffle
+
+
+def test_statistics_need_two_shuffles():
+    with pytest.raises(InvalidInputError, match="2 shuffles"):
+        recorded(1).statistics("a", "b")
+
+
+def test_leave_one_out_thresholds_by_hand():
+    family = recorded(2, 1, 3).thresholds(1)
+
+    assert family.maxima == pytest.approx((0.0, -1.5 / ROOT_HALF, 1.5 / ROOT_HALF))
+    assert family.minima == family.maxima
+    assert family.upper == pytest.approx(1.5 / ROOT_HALF)
+    assert family.lower == pytest.approx(-1.5 / ROOT_HALF)
+
+
+def test_a_shuffle_with_an_empty_family_contributes_infinities():
+    # At min_count 2 the pair is not in shuffle 2's family (weight 1).
+    family = recorded(2, 1, 3).thresholds(2)
+
+    assert family.maxima[1] == -math.inf
+    assert family.minima[1] == math.inf
+    assert family.upper == pytest.approx(1.5 / ROOT_HALF)
+    assert family.lower == pytest.approx(0.0)  # sorted minima: 0, 2.12, inf
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: recorded(1, 2).thresholds(1),  # two shuffles leave only one when one is left out
+        lambda: recorded(1, 2, 3).thresholds(0),
+        lambda: recorded(1, 2, 3).thresholds(1, level=0.0),
+        lambda: recorded(1, 2, 3).thresholds(1, level=1.0),
+    ],
+    ids=["two shuffles", "min_count 0", "level 0", "level 1"],
+)
+def test_impossible_threshold_requests_are_rejected(call):
+    with pytest.raises(InvalidInputError):
+        call()
+
+
+@pytest.mark.parametrize(
+    ("values", "share", "expected"),
+    [
+        (list(range(1, 21)), Fraction(19, 20), 19),
+        (list(range(1, 21)), Fraction(1, 20), 1),
+        (list(range(200, 0, -1)), Fraction(19, 20), 190),
+        (list(range(1, 201)), Fraction(1, 20), 10),
+        ([5.0], Fraction(1, 20), 5.0),
+    ],
+)
+def test_nearest_rank(values: list[float], share: Fraction, expected: float):
+    assert nearest_rank(values, share) == expected
+
+
+def test_nearest_rank_needs_values():
+    with pytest.raises(InvalidInputError):
+        nearest_rank([], Fraction(1, 2))
+
+
+# --------------------------------------------------------------------------- the three states
+
+
+@pytest.mark.parametrize(
+    ("z", "state"),
+    [
+        (0.0, SignificanceState.WITHIN_CHANCE),
+        (1.99, SignificanceState.WITHIN_CHANCE),
+        (-1.99, SignificanceState.WITHIN_CHANCE),
+        (2.0, SignificanceState.NOMINALLY_UNUSUAL),
+        (3.0, SignificanceState.NOMINALLY_UNUSUAL),  # the critical value itself is not beyond
+        (3.01, SignificanceState.BEYOND_CHANCE),
+        (-2.5, SignificanceState.NOMINALLY_UNUSUAL),
+        (-3.5, SignificanceState.BEYOND_CHANCE),
+    ],
+)
+def test_state_against_nominal_and_family_wise_thresholds(z: float, state: SignificanceState):
+    assert NOMINAL_Z == 2.0
+    assert thresholds(upper=3.0, lower=-3.0).state(z) is state
+
+
+def test_infinite_critical_value_means_nothing_is_beyond_chance():
+    assert thresholds(upper=math.inf, lower=-3.0).state(math.inf) is (
+        SignificanceState.NOMINALLY_UNUSUAL
+    )
+
+
+def test_nominal_threshold_comes_first_when_the_critical_value_is_lower():
+    assert thresholds(upper=1.5, lower=-1.5).state(1.8) is SignificanceState.WITHIN_CHANCE
+
+
+# --------------------------------------------------------------------------- with the validator
+
+
+def test_planted_association_is_beyond_chance_in_both_families():
+    result = AssociationValidator(repetitions=50, seed=8, min_pair_count=10).validate(
+        planted_rows()
+    )
+
+    deviation = result.deviation("nachos", "salsa")
+    assert deviation.state is SignificanceState.BEYOND_CHANCE
+    assert deviation.frequent_state is SignificanceState.BEYOND_CHANCE
+    assert deviation.z_score > result.all_pairs.upper
+    assert deviation.z_score > result.frequent_pairs.upper
+
+
+def test_random_data_rarely_yield_a_family_wise_pair():
+    # With R = 30 the nearest-rank critical value is the 29th of 30 shuffle maxima, so a data
+    # set without association exceeds it with probability about 2/31 per direction, about 13%
+    # for either direction (both families hold the same pairs here, because every pair shares
+    # at least 10 baskets). Over 20 independent data sets the number of runs with a call is
+    # then about Binomial(20, 0.13): mean 2.6, and 7 or more has a probability near 1%.
+    # Allowing at most 6 keeps the test stable while still failing if the thresholds were
+    # nominal, which flag ~5% of 66 pairs and so make a call in nearly every run.
+    runs_with_a_call = 0
+    for seed in range(20):
+        result = AssociationValidator(
+            repetitions=30, seed=1_000 + seed, min_pair_count=10, comparator_repetitions=0
+        ).validate(exchangeable_rows(seed))
+        beyond = SignificanceState.BEYOND_CHANCE
+        runs_with_a_call += any(
+            beyond in (deviation.state, deviation.frequent_state)
+            for deviation in result.pair_deviations
+        )
+
+    assert runs_with_a_call <= 6

@@ -14,6 +14,7 @@ from fractions import Fraction
 
 import pytest
 
+from basket_analytics.algorithms.familywise import SignificanceState
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.algorithms.significance import (
     benjamini_hochberg,
@@ -22,15 +23,18 @@ from basket_analytics.algorithms.significance import (
     hypergeometric_upper_tail,
 )
 from basket_analytics.algorithms.validation import (
+    COMPOSITION_NAMES,
     INDICATOR_NAMES,
     LOWER_PERCENTILE,
     UPPER_PERCENTILE,
     Z_THRESHOLD,
     AssociationValidator,
+    BasketComposition,
     GlobalIndicators,
     IndicatorComparison,
     PairDeviation,
     RawRow,
+    basket_composition,
     global_indicators,
     graph_from_rows,
     percentile_position,
@@ -208,6 +212,27 @@ def test_global_indicators_by_hand():
     assert global_indicators(graph, 4) == GlobalIndicators(pairs=0, lift_above_one=0, max_lift=0.0)
 
 
+def test_basket_composition_by_hand():
+    # The seven baskets have 6 + 4 + 3 + 2 = 15 (basket, item) lines; one extra row repeats
+    # milk in basket b0, so 16 raw rows merge into 15 lines. Weights 3 + 3 + 2 + 1 + 1 = 10 on
+    # 5 edges; at threshold 2 the frequent pairs weigh 3 + 3 + 2 = 8.
+    rows = [*rows_of(SEVEN_BASKETS), ("b0", "milk")]
+
+    assert basket_composition(graph_from_rows(rows), len(rows), 2) == BasketComposition(
+        distinct_lines=15, edge_weight=10, merged_duplicates=1, edges=5, frequent_pair_weight=8
+    )
+
+
+def test_indicator_comparison_summary():
+    comparison = IndicatorComparison("edges", 5.0, (4.0, 6.0, 8.0), 33.3)
+
+    assert (comparison.shuffled_min, comparison.shuffled_mean, comparison.shuffled_max) == (
+        4.0,
+        6.0,
+        8.0,
+    )
+
+
 @pytest.mark.parametrize(
     ("observed", "shuffled", "expected"),
     [
@@ -251,7 +276,9 @@ def test_z_score_below_a_constant_null_is_minus_infinity():
 )
 def test_pair_within_chance_uses_the_threshold(z: float, within: bool):
     assert Z_THRESHOLD == 2.0
-    assert PairDeviation("a", "b", 3, 2.0, 1.0, z).within_chance is within
+    deviation = PairDeviation("a", "b", 3, 2.0, 1.0, z, SignificanceState.WITHIN_CHANCE, None)
+
+    assert deviation.within_chance is within
 
 
 # --------------------------------------------------------------------------- the validator
@@ -260,7 +287,7 @@ def test_pair_within_chance_uses_the_threshold(z: float, within: bool):
 @pytest.mark.parametrize(
     "create",
     [
-        lambda: AssociationValidator(repetitions=1),
+        lambda: AssociationValidator(repetitions=2),  # leave-one-out needs three
         lambda: AssociationValidator(min_pair_count=0),
         lambda: AssociationValidator(alpha=0.0),
         lambda: AssociationValidator(comparator_repetitions=-1),
@@ -305,6 +332,10 @@ def test_result_shape():
         ("eggs", "jam"),
     }
     assert len(result.comparator.tests) == 6
+    assert tuple(c.name for c in result.composition) == COMPOSITION_NAMES
+    assert all(len(c.shuffled) == 4 for c in result.composition)
+    assert result.all_pairs.min_count == 1
+    assert result.frequent_pairs.min_count == result.min_pair_count
     with pytest.raises(RecordNotFoundError, match="bread"):
         result.deviation("bread", "jam")
 
