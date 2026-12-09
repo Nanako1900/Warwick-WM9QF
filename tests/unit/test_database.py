@@ -182,8 +182,9 @@ def test_db_06_foreign_key_read_back_failure_raises_config_error(tmp_path: Path)
         pass
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="autocommit= was added in Python 3.12")
 def test_db_06_autocommit_false_is_detected(tmp_path: Path):
+    if sys.version_info < (3, 12):
+        pytest.skip("autocommit= was added in Python 3.12")
     connector: Callable[..., sqlite3.Connection] = functools.partial(
         sqlite3.connect, autocommit=False
     )
@@ -221,3 +222,20 @@ def test_translate_errors_maps_sqlite_exceptions():
         raise sqlite3.OperationalError("database is locked")
     with pytest.raises(KeyError), translate_errors("Other"):
         raise KeyError("not a database error")
+
+
+def roll_back_then_fail(database: DatabaseManager) -> None:
+    with database.transaction() as connection:
+        connection.execute("INSERT INTO members (member_id) VALUES (1)")
+        connection.execute("ROLLBACK")
+        raise RuntimeError("after an explicit rollback")
+
+
+def test_error_after_the_transaction_already_ended_keeps_the_original_error(
+    tmp_db: DatabaseManager,
+):
+    with pytest.raises(RuntimeError, match="explicit rollback"):
+        roll_back_then_fail(tmp_db)
+
+    with tmp_db.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM members").fetchone() == (0,)

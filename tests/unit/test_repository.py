@@ -106,7 +106,7 @@ def test_repo_03_failed_import_leaves_previous_data_untouched(
     tmp_db: DatabaseManager,
     tiny_cleaned: pd.DataFrame,
     column: str,
-    bad_value: object,
+    bad_value: str | int,
 ):
     repository.replace_all(tiny_cleaned, run_info(tiny_cleaned))
     version_before = repository.data_version()
@@ -235,3 +235,25 @@ def test_reading_a_database_without_schema_raises_storage_error(tmp_path: Path):
 
     with pytest.raises(StorageError, match="no such table"):
         repository.table_counts()
+
+
+def test_incomplete_meta_table_raises_storage_error(
+    repository: BasketRepository, tmp_db: DatabaseManager
+):
+    with tmp_db.transaction() as connection:
+        connection.execute("DELETE FROM meta WHERE key = 'instance_id'")
+
+    with pytest.raises(StorageError, match="instance_id"):
+        repository.data_version()
+
+
+def test_malformed_value_is_rejected_before_writing(
+    repository: BasketRepository, tiny_cleaned: pd.DataFrame
+):
+    broken = tiny_cleaned.astype({"quantity": "float64"})
+    broken.loc[0, "quantity"] = float("nan")
+
+    with pytest.raises(InvalidInputError, match="malformed"):
+        repository.replace_all(broken, run_info(tiny_cleaned))
+
+    assert repository.table_counts()["import_runs"] == 0

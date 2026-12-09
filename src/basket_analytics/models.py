@@ -5,7 +5,7 @@ used by the data layer, the services and the pure-Python algorithms alike.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 
 @dataclass(frozen=True)
@@ -131,3 +131,49 @@ class Recommendation:
     together: int
     confidence: float
     lift: float
+
+
+@dataclass(frozen=True)
+class ImportRunInfo:
+    """What one import read and stored (one row of ``import_runs``, FR-3.12).
+
+    Attributes:
+        source_file: Name of the source file (the name only, so no local path is stored).
+        source_md5: Hex MD5 digest of the source file's bytes.
+        imported_at: When the import ran (timezone-aware).
+        raw_rows: Rows in the source file.
+        rejected_rows: Rows quarantined by the cleaner.
+        merged_duplicates: Rows merged into quantities.
+        basket_lines: Lines written to ``basket_items``.
+    """
+
+    source_file: str
+    source_md5: str
+    imported_at: datetime
+    raw_rows: int
+    rejected_rows: int
+    merged_duplicates: int
+    basket_lines: int
+
+
+@dataclass(frozen=True)
+class ImportRun:
+    """A stored import record: the database's ``run_id`` plus what was imported."""
+
+    run_id: int
+    info: ImportRunInfo
+
+
+@dataclass(frozen=True)
+class DataVersion:
+    """Identifies the state of the transaction data (docs/03 §4).
+
+    Attributes:
+        instance_id: Random identifier written once when the database file is created; it
+            changes only if the file is deleted and rebuilt.
+        data_version: Counter maintained by triggers; every change to ``basket_items`` and
+            every item rename increases it.
+    """
+
+    instance_id: str
+    data_version: int

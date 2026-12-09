@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from basket_analytics.exceptions import DataLoadError
+from basket_analytics.exceptions import DataLoadError, ExportError
 from basket_analytics.ingestion.cleaner import CLEAN_COLUMNS, REJECT_COLUMNS, DataCleaner
 from basket_analytics.ingestion.loader import DataLoader
 from basket_analytics.pipeline import IngestionPipeline
@@ -110,3 +110,21 @@ def test_missing_source_fails_before_touching_outputs(
 
     assert not database.path.exists()
     assert not (tmp_path / "out").exists()
+
+
+def test_unwritable_output_raises_export_error(
+    tmp_path: Path, database: DatabaseManager, tiny_clean_csv: Path
+):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("", encoding="utf-8")
+    pipeline = IngestionPipeline(
+        loader=DataLoader(),
+        cleaner=DataCleaner(),
+        database=database,
+        repository=BasketRepository(database),
+        cleaned_csv=blocker / "cleaned_basket_lines.csv",
+        rejects_csv=tmp_path / "rejected_rows.csv",
+    )
+
+    with pytest.raises(ExportError, match="blocker"):
+        pipeline.run(tiny_clean_csv)
