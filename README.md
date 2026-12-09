@@ -58,3 +58,7 @@ The package will live in `src/basket_analytics/` with tests in `tests/`.
 
 Python 3.11 or later. Dependencies will be declared in `pyproject.toml` and locked in `uv.lock`
 once the project environment is created.
+
+The SQLite library that Python's `sqlite3` module uses must be version 3.35 or later: each
+import is recorded with `INSERT ... RETURNING`, which older versions reject. Check it with
+`python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
