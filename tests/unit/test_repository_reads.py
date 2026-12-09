@@ -308,3 +308,34 @@ def test_database_deleted_just_before_opening_is_not_recreated(tmp_path: Path):
     with pytest.raises(StorageError, match="Cannot open"):
         repository.table_counts()
     assert not path.exists()
+
+
+# --------------------------------------------------------------------- item list for pickers
+
+
+def test_item_ids_maps_every_item_name_to_its_identifier_in_name_order(
+    repository: BasketRepository,
+):
+    assert list(repository.item_ids().items()) == [
+        ("bread", 1),
+        ("butter", 2),
+        ("eggs", 3),
+        ("jam", 4),
+        ("milk", 5),
+    ]
+
+
+def test_item_ids_keeps_items_no_basket_contains_any_more(repository: BasketRepository):
+    repository.delete_line(2, 4)  # jam, only in basket 2 (2_2015-01-05)
+    repository.add_line(9, date(2016, 1, 1), "Green Tea")
+
+    names = repository.item_ids()
+
+    assert "jam" in names
+    assert names["green tea"] == 6
+    assert repository.count_baskets_with_item(names["jam"]) == 0
+
+
+def test_item_ids_before_any_import_says_no_data_yet(tmp_path: Path):
+    with pytest.raises(StorageError, match=NO_DATA):
+        BasketRepository(DatabaseManager(tmp_path / "missing.db")).item_ids()

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
-from basket_analytics.algorithms.familywise import SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPVerdict, SignificanceState
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
 from basket_analytics.algorithms.metrics import RankingMetric, metric_by_name
 from basket_analytics.algorithms.recommend import (
@@ -81,6 +81,25 @@ class AnnotatedRecommendation:
         if self.deviation is None:
             return None
         return self.deviation.frequent_state or self.deviation.state
+
+    @property
+    def adjusted_p(self) -> float | None:
+        """Family-wise adjusted p-value for "bought together more often than by chance".
+
+        Taken from the same family as :attr:`state`, in the positive direction, because a
+        recommendation is a claim that two items go together; ``None`` without a current
+        validation.
+        """
+        if self.deviation is None:
+            return None
+        p_values = self.deviation.frequent_adjusted_p or self.deviation.adjusted_p
+        return p_values.positive
+
+    @property
+    def verdict(self) -> AdjustedPVerdict | None:
+        """:attr:`adjusted_p` in words, or ``None`` without a current validation."""
+        p_value = self.adjusted_p
+        return None if p_value is None else AdjustedPVerdict.of(p_value)
 
 
 @dataclass(frozen=True)
@@ -226,6 +245,23 @@ class AlgorithmService:
         result = validator.validate(rows)
         self._validations[scope] = (version, result)
         return result
+
+    def adopt_validation(
+        self, result: ValidationResult, version: DataVersion, scope: Scope = Scope.BASKET
+    ) -> None:
+        """Annotate recommendations with a result computed earlier, e.g. a saved one.
+
+        The ``validate`` command saves its result in the validation store; the dashboard
+        loads it and hands it over here instead of recomputing it (docs/04 §7.4). It is then
+        treated exactly like a result of :meth:`validate_associations`: used only while the
+        data are at ``version``, and replaced by the next result for the same scope.
+
+        Args:
+            result: A result of the permutation null model.
+            version: The data version the result was computed for.
+            scope: The scope it was computed for.
+        """
+        self._validations[scope] = (version, result)
 
     def _snapshot(self, scope: Scope) -> _Snapshot:
         """Return the scope's snapshot, replacing it with a new one if the data changed."""

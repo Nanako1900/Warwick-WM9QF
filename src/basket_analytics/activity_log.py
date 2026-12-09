@@ -3,14 +3,20 @@
 Each record is one line: timestamp, level, operation name, a parameter summary and the
 result. Failures additionally carry the full traceback on the following lines. Member
 numbers in the dataset are pseudonymous, so the log contains no personal data.
+
+:func:`read_recent_records` reads the newest records back for the dashboard's Activity log
+page, leaving the tracebacks in the file.
 """
 
 import logging
+import re
+from collections import deque
 from collections.abc import Mapping
+from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from basket_analytics.exceptions import ConfigError
+from basket_analytics.exceptions import ConfigError, InvalidInputError
 
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 DEFAULT_MAX_BYTES = 1_000_000
@@ -19,6 +25,38 @@ MAX_PARAMS_LENGTH = 300
 LOGGER_NAME = "basket_analytics.activity"
 _TRUNCATION_MARK = "..."
 _NO_PARAMS = "-"
+_LOG_ENCODING = "utf-8"
+_RECORD_LINE = re.compile(
+    r"(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) \| (?P<level>[A-Z]+) \| "
+    r"operation=(?P<operation>.*?) \| params=(?P<params>.*?) \| "
+    r"result=(?P<result>success|failure)(?: \| (?P<detail>.*))?"
+)
+"""One record line as :data:`LOG_FORMAT` and :func:`_format_record` write it.
+
+The parameter summary is matched lazily up to the first `` | result=success`` or
+`` | result=failure``, so a ``|`` inside a parameter value does not split the record.
+"""
+
+
+@dataclass(frozen=True)
+class ActivityRecord:
+    """One record of the activity log, without the traceback that follows a failure.
+
+    Attributes:
+        timestamp: Local time the record was written, as in the file.
+        level: ``INFO`` for a success, ``ERROR`` for a failure.
+        operation: Name of the operation.
+        params: The parameter summary, ``-`` if there were none.
+        result: ``success`` or ``failure``.
+        detail: Outcome summary or, for a failure, the exception type and message.
+    """
+
+    timestamp: str
+    level: str
+    operation: str
+    params: str
+    result: str
+    detail: str
 
 
 class ActivityLogger:
@@ -84,6 +122,51 @@ class ActivityLogger:
         """Flush and close the log file."""
         self._logger.removeHandler(self._handler)
         self._handler.close()
+
+
+def read_recent_records(log_file: Path, limit: int) -> list[ActivityRecord]:
+    """Return the newest ``limit`` records of the current log file, newest first.
+
+    Traceback lines and anything else that is not a record line are skipped, so the result can
+    be shown to a user. Rotated files (``activity.log.1`` and so on) are not read.
+
+    Args:
+        log_file: The log file an :class:`ActivityLogger` writes.
+        limit: Largest number of records to return, at least 1.
+
+    Returns:
+        The records, newest first; empty if the file does not exist yet.
+
+    Raises:
+        InvalidInputError: If ``limit`` is less than 1.
+        ConfigError: If the file exists but cannot be read.
+    """
+    if limit < 1:
+        raise InvalidInputError(f"limit must be at least 1, got {limit}")
+    if not log_file.exists():
+        return []
+    newest: deque[ActivityRecord] = deque(maxlen=limit)
+    try:
+        with log_file.open(encoding=_LOG_ENCODING, errors="replace") as handle:
+            for line in handle:
+                match = _RECORD_LINE.fullmatch(line.rstrip("\n"))
+                if match is not None:
+                    newest.append(_record_from(match))
+    except OSError as error:
+        reason = error.strerror or str(error)
+        raise ConfigError(f"Cannot read activity log {log_file}: {reason}") from error
+    return list(reversed(newest))
+
+
+def _record_from(match: re.Match[str]) -> ActivityRecord:
+    return ActivityRecord(
+        timestamp=match["timestamp"],
+        level=match["level"],
+        operation=match["operation"],
+        params=match["params"],
+        result=match["result"],
+        detail=match["detail"] or "",
+    )
 
 
 def _format_record(

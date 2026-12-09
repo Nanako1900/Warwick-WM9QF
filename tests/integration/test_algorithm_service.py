@@ -23,7 +23,7 @@ import pytest
 from tests.support.data import import_frame
 from tests.support.in_memory_store import InMemoryBasketStore
 
-from basket_analytics.algorithms.familywise import SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPVerdict, SignificanceState
 from basket_analytics.algorithms.graph import Edge
 from basket_analytics.algorithms.metrics import LiftMetric
 from basket_analytics.algorithms.recommend import HubItem, ItemTriple
@@ -205,3 +205,58 @@ def test_unchanged_data_reuse_the_same_graph(loaded_db: DatabaseManager):
     service.hub_items(1)
 
     assert service._snapshots[Scope.BASKET].graph is graph
+
+
+# --------------------------------------------------------------------------- saved results
+
+
+def test_an_adopted_result_annotates_recommendations_like_a_computed_one(
+    loaded_db: DatabaseManager,
+):
+    repository = BasketRepository(loaded_db)
+    computed = AlgorithmService(repository).validate_associations(
+        shuffles=5, seed=3, min_pair_count=2
+    )
+    fresh = AlgorithmService(repository)  # e.g. after a restart: knows nothing of the result
+
+    fresh.adopt_validation(computed, repository.data_version())
+
+    rows = fresh.recommend("milk", 5, "count")
+    assert rows[0].deviation == computed.deviation("bread", "milk")
+    member_rows = fresh.recommend("milk", 5, "count", scope=Scope.MEMBER)
+    assert all(row.deviation is None for row in member_rows)
+
+
+def test_an_adopted_result_for_other_data_is_ignored(loaded_db: DatabaseManager):
+    repository = BasketRepository(loaded_db)
+    version = repository.data_version()
+    result = AlgorithmService(repository).validate_associations(shuffles=3, seed=1)
+    repository.add_line(3, date(2015, 7, 21), "jam")
+    fresh = AlgorithmService(repository)
+
+    fresh.adopt_validation(result, version)
+
+    assert all(row.deviation is None for row in fresh.recommend("milk", 5, "count"))
+
+
+def test_annotation_gives_the_adjusted_p_and_verdict_of_bought_together_more_often(
+    service: AlgorithmService,
+):
+    result = service.validate_associations(shuffles=5, seed=3, min_pair_count=2)
+
+    bread, _, eggs, *_ = service.recommend("milk", 5, "count")
+
+    frequent = result.deviation("bread", "milk").frequent_adjusted_p
+    assert frequent is not None
+    assert bread.adjusted_p == frequent.positive  # bread-milk is in the frequent family
+    assert bread.verdict == AdjustedPVerdict.of(frequent.positive)
+    eggs_p = result.deviation("eggs", "milk").adjusted_p.positive  # eggs-milk 1 < 2: all pairs
+    assert eggs.adjusted_p == eggs_p
+    assert eggs.verdict == AdjustedPVerdict.of(eggs_p)
+
+
+def test_without_validation_there_is_no_adjusted_p_or_verdict(service: AlgorithmService):
+    row = service.recommend("milk", 1, "count")[0]
+
+    assert row.adjusted_p is None
+    assert row.verdict is None

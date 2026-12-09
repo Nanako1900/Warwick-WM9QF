@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from basket_analytics.activity_log import ActivityLogger
-from basket_analytics.exceptions import ConfigError, DataLoadError
+from basket_analytics.activity_log import ActivityLogger, read_recent_records
+from basket_analytics.exceptions import ConfigError, DataLoadError, InvalidInputError
 
 
 @pytest.fixture
@@ -101,3 +101,65 @@ def test_unwritable_location_raises_config_error(tmp_path: Path):
 
     with pytest.raises(ConfigError, match="not_a_directory"):
         ActivityLogger(blocker / "activity.log")
+
+
+# --------------------------------------------------------------------------- reading back
+
+
+def test_recent_records_are_newest_first_without_tracebacks(
+    activity_logger: ActivityLogger, log_file: Path
+):
+    activity_logger.record_success("ingest", {"source": "tiny.csv"}, "12 rows loaded")
+    try:
+        raise DataLoadError("Cannot read data.csv")
+    except DataLoadError as error:
+        activity_logger.record_failure("export", error, {"path": "out.csv"})
+    activity_logger.record_success("summary")
+
+    records = read_recent_records(log_file, 10)
+
+    assert [record.operation for record in records] == ["summary", "export", "ingest"]
+    failure = records[1]
+    assert (failure.level, failure.result) == ("ERROR", "failure")
+    assert failure.params == "path='out.csv'"
+    assert failure.detail == "DataLoadError: Cannot read data.csv"
+    assert records[0].params == "-"
+    assert records[0].detail == ""
+    assert records[2].timestamp[:4].isdigit()
+    assert all("Traceback" not in str(record) for record in records)
+
+
+def test_recent_records_are_limited_to_the_newest(activity_logger: ActivityLogger, log_file: Path):
+    for index in range(5):
+        activity_logger.record_success("summary", {"run": index})
+
+    records = read_recent_records(log_file, 2)
+
+    assert [record.params for record in records] == ["run=4", "run=3"]
+
+
+def test_a_separator_inside_the_parameters_does_not_split_the_record(
+    activity_logger: ActivityLogger, log_file: Path
+):
+    activity_logger.record_success("sql", {"sql": "a | b"}, "3 rows")
+
+    [record] = read_recent_records(log_file, 1)
+
+    assert record.params == "sql='a | b'"
+    assert (record.result, record.detail) == ("success", "3 rows")
+
+
+def test_no_log_file_yet_gives_no_records(tmp_path: Path):
+    assert read_recent_records(tmp_path / "missing.log", 10) == []
+
+
+def test_reading_records_needs_a_positive_limit(log_file: Path):
+    with pytest.raises(InvalidInputError, match="at least 1"):
+        read_recent_records(log_file, 0)
+
+
+def test_an_unreadable_log_raises_config_error(tmp_path: Path):
+    (tmp_path / "activity.log").mkdir()  # a directory where the file should be
+
+    with pytest.raises(ConfigError, match=r"activity\.log"):
+        read_recent_records(tmp_path / "activity.log", 10)

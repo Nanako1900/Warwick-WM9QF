@@ -67,6 +67,7 @@ SELECT (SELECT COUNT(*) FROM members),
        (SELECT COUNT(*) FROM import_runs)
 """
 _SELECT_VERSION = "SELECT key, value FROM meta WHERE key IN ('instance_id', 'data_version')"
+_SELECT_ITEM_IDS = "SELECT name, item_id FROM items ORDER BY name"
 _SELECT_RECENT_RUNS = """
 SELECT run_id, source_file, source_md5, imported_at, raw_rows, rejected_rows,
        merged_duplicates, basket_lines
@@ -242,6 +243,20 @@ class BasketReader:
         if not exists:
             raise RecordNotFoundError(f"There is no item {item_id}.")
         return int(baskets)
+
+    def item_ids(self) -> dict[str, int]:
+        """Return every item of the ``items`` table, its name mapped to its identifier.
+
+        Items are in name order and include those no basket contains any more: items are
+        master data (docs/03 §6), so the user can still choose them when adding a line, and
+        an item has to be chosen by name before it can be renamed (FR-3.11).
+
+        Raises:
+            StorageError: If the database cannot be read.
+        """
+        with translate_errors("Reading the item list"), self._database.connection() as db:
+            rows = db.execute(_SELECT_ITEM_IDS).fetchall()
+        return {str(name): int(item_id) for name, item_id in rows}
 
     def run_named(self, query_id: str, params: Mapping[str, SqlValue] | None = None) -> QueryResult:
         """Run a query from the :class:`QueryLibrary` and return its columns and rows.
