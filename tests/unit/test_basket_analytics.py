@@ -19,6 +19,7 @@ from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.exceptions import InvalidInputError, StorageError
 from basket_analytics.models import (
     BasketItems,
+    BasketLine,
     DatasetSummary,
     DataVersion,
     MemberItems,
@@ -76,7 +77,13 @@ def rounded(frame: pd.DataFrame, digits: int = 4) -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize("store_type", [BasketRepository, InMemoryBasketStore])
 def test_store_01_both_stores_satisfy_the_protocol_without_inheriting_it(store_type: type):
     assert BasketStore not in store_type.__mro__
-    for method in ("data_version", "iter_baskets", "iter_member_items", "run_named"):
+    for method in (
+        "data_version",
+        "iter_baskets",
+        "iter_member_items",
+        "iter_basket_lines",
+        "run_named",
+    ):
         assert callable(getattr(store_type, method))
 
 
@@ -98,6 +105,27 @@ def test_store_01_both_stores_yield_the_same_baskets_and_member_item_sets(store:
         MemberItems(2, frozenset({"bread", "butter", "jam", "milk"})),
         MemberItems(3, frozenset({"eggs"})),
     ]
+
+
+def test_store_01_both_stores_yield_every_line_in_basket_then_item_order(store: BasketStore):
+    lines = list(store.iter_basket_lines())
+
+    # Item ids: bread 1, butter 2, eggs 3, jam 4, milk 5 (tests/fixtures/README.md).
+    assert [(line.basket_id, line.item_id, line.quantity) for line in lines] == [
+        (1, 1, 1),
+        (1, 2, 1),
+        (1, 5, 2),
+        (2, 1, 1),
+        (2, 2, 1),
+        (2, 4, 1),
+        (2, 5, 1),
+        (3, 1, 1),
+        (3, 3, 1),
+        (3, 5, 1),
+        (4, 3, 1),
+    ]
+    assert lines[2] == BasketLine(1, "1_2015-01-05", 1, date(2015, 1, 5), 5, "milk", 2)
+    assert sum(line.quantity for line in lines) == BasketAnalytics(store).summary().units == 12
 
 
 def test_in_memory_store_reports_the_query_it_does_not_implement():
@@ -318,6 +346,9 @@ class MalformedStore:
         return iter(())
 
     def iter_member_items(self) -> Iterator[MemberItems]:
+        return iter(())
+
+    def iter_basket_lines(self) -> Iterator[BasketLine]:
         return iter(())
 
     def run_named(self, query_id: str, params: Mapping[str, SqlValue] | None = None) -> QueryResult:

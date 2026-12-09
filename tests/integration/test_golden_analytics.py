@@ -206,6 +206,15 @@ def test_sausage_recommendations(analytics: BasketAnalytics):
     ]
 
 
+def test_iter_basket_lines_covers_every_line_and_unit(repository: BasketRepository):
+    lines = list(repository.iter_basket_lines())
+    order = [(line.basket_id, line.item_id) for line in lines]
+
+    assert len(lines) == 38_006
+    assert sum(line.quantity for line in lines) == 38_765
+    assert order == sorted(order)
+
+
 def test_ai_ready_tables(analytics: BasketAnalytics):
     features = analytics.member_features()
     transactions = analytics.basket_transactions()

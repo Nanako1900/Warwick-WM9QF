@@ -5,6 +5,7 @@ that has not been created yet (the carry-over from M1, docs/06 §2). Expected va
 out by hand in tests/fixtures/README.md.
 """
 
+import inspect
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -204,6 +205,20 @@ def test_iterators_on_an_empty_database_yield_nothing(tmp_db: DatabaseManager):
 
     assert list(repository.iter_baskets()) == []
     assert list(repository.iter_member_items()) == []
+    assert list(repository.iter_basket_lines()) == []
+
+
+def test_iter_basket_lines_is_a_generator_that_releases_the_database(
+    repository: BasketRepository,
+):
+    lines = repository.iter_basket_lines()
+
+    assert inspect.isgenerator(lines)
+    assert next(lines).item_name == "bread"
+    lines.close()
+    repository.add_line(1, date(2015, 1, 5), "jam")  # would wait on a read still open
+
+    assert sum(1 for _ in repository.iter_basket_lines()) == 12
 
 
 def test_closing_an_iterator_early_releases_the_database(repository: BasketRepository):
@@ -247,6 +262,7 @@ def missing(tmp_path: Path) -> BasketRepository:
         lambda repository: repository.get_basket(1),
         lambda repository: next(repository.iter_baskets()),
         lambda repository: next(repository.iter_member_items()),
+        lambda repository: next(repository.iter_basket_lines()),
         lambda repository: repository.run_named("Q01"),
         lambda repository: repository.recent_import_runs(1),
     ],
@@ -258,6 +274,7 @@ def missing(tmp_path: Path) -> BasketRepository:
         "get_basket",
         "iter_baskets",
         "iter_member_items",
+        "iter_basket_lines",
         "run_named",
         "recent_import_runs",
     ],
