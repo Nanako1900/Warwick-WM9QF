@@ -23,6 +23,10 @@ shuffle), which costs O(R * E) memory and O(R * E) time for each family, where E
 of edges of a shuffle.
 """
 
+# Postponed evaluation keeps ``array[int]`` for the type checker only: ``array.array`` cannot
+# be subscripted at runtime before Python 3.12, and the project supports 3.11 (NFR-7).
+from __future__ import annotations
+
 import math
 from array import array
 from collections.abc import Sequence
