@@ -176,10 +176,9 @@ def test_cli_03_bad_usage_prints_usage_and_fails(
 
 def test_help_exits_cleanly(capsys: pytest.CaptureFixture[str]):
     assert main(["--help"]) == 0
-    out = capsys.readouterr().out
+    words = " ".join(capsys.readouterr().out.split())  # argparse wraps long help lines
     for subcommand in SUBCOMMANDS:
-        assert subcommand.name in out
-        assert subcommand.description in out
+        assert f"{subcommand.name} {subcommand.description}" in words
 
 
 def test_package_runs_as_a_module(monkeypatch: pytest.MonkeyPatch):

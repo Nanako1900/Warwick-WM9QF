@@ -219,8 +219,8 @@ def test_sql_07_syntax_error_keeps_sqlites_message(console: SqlConsole):
 
 
 def test_unknown_table_keeps_sqlites_message(console: SqlConsole):
-    with pytest.raises(QueryError, match="no such table: nothing"):
-        console.execute("SELECT * FROM nothing")
+    with pytest.raises(QueryError, match="no such table: absent"):
+        console.execute("SELECT * FROM absent")
 
 
 # --------------------------------------------------------------------------- explain
