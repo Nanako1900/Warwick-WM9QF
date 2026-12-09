@@ -9,7 +9,14 @@ methods, and replacing the database needs no change to them (NFR-8).
 from collections.abc import Iterator, Mapping
 from typing import Protocol, runtime_checkable
 
-from basket_analytics.models import BasketItems, DataVersion, MemberItems, QueryResult, SqlValue
+from basket_analytics.models import (
+    BasketItems,
+    BasketLine,
+    DataVersion,
+    MemberItems,
+    QueryResult,
+    SqlValue,
+)
 
 
 @runtime_checkable
@@ -30,6 +37,10 @@ class BasketStore(Protocol):
 
     def iter_member_items(self) -> Iterator[MemberItems]:
         """Yield every member with the distinct items bought in any basket, in member order."""
+        ...
+
+    def iter_basket_lines(self) -> Iterator[BasketLine]:
+        """Yield every stored basket line, with its quantity, in (basket_id, item_id) order."""
         ...
 
     def run_named(self, query_id: str, params: Mapping[str, SqlValue] | None = None) -> QueryResult:

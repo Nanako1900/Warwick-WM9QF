@@ -18,7 +18,14 @@ from itertools import combinations
 
 import pandas as pd
 
-from basket_analytics.models import BasketItems, DataVersion, MemberItems, QueryResult, SqlValue
+from basket_analytics.models import (
+    BasketItems,
+    BasketLine,
+    DataVersion,
+    MemberItems,
+    QueryResult,
+    SqlValue,
+)
 from basket_analytics.storage.queries import QueryLibrary
 
 IN_MEMORY_INSTANCE = "in-memory"
@@ -68,6 +75,8 @@ class InMemoryBasketStore:
         materialised = list(rows)
         keys = sorted({(day, member) for member, day, _, _ in materialised})
         basket_ids = {key: basket_id for basket_id, key in enumerate(keys, start=1)}
+        names = sorted({item for _, _, item, _ in materialised})
+        self._item_ids = {name: item_id for item_id, name in enumerate(names, start=1)}
         self._lines = tuple(
             _Line(basket_ids[(day, member)], member, day, item, quantity)
             for member, day, item, quantity in materialised
@@ -122,6 +131,21 @@ class InMemoryBasketStore:
             items[line.member_id].add(line.item)
         for member_id in sorted(items):
             yield MemberItems(member_id, frozenset(items[member_id]))
+
+    def iter_basket_lines(self) -> Iterator[BasketLine]:
+        """Yield every line in (basket_id, item_id) order."""
+        for line in sorted(
+            self._lines, key=lambda line: (line.basket_id, self._item_ids[line.item])
+        ):
+            yield BasketLine(
+                basket_id=line.basket_id,
+                basket_key=f"{line.member_id}_{line.basket_date}",
+                member_id=line.member_id,
+                basket_date=date.fromisoformat(line.basket_date),
+                item_id=self._item_ids[line.item],
+                item_name=line.item,
+                quantity=line.quantity,
+            )
 
     def run_named(self, query_id: str, params: Params | None = None) -> QueryResult:
         """Answer a named query with the same columns, rows and order as the SQL version.

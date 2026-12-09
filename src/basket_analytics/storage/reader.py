@@ -50,6 +50,11 @@ _SELECT_BASKET_ITEMS = (
     "FROM v_basket_lines ORDER BY basket_id"
 )
 _SELECT_MEMBER_ITEMS = "SELECT member_id, item_name FROM v_basket_lines ORDER BY member_id"
+_SELECT_ALL_LINES = """
+SELECT basket_id, basket_key, member_id, basket_date, item_id, item_name, quantity
+FROM v_basket_lines
+ORDER BY basket_id, item_id
+"""
 _COUNT_ITEM_BASKETS = """
 SELECT EXISTS (SELECT 1 FROM items WHERE item_id = ?),
        (SELECT COUNT(*) FROM basket_items WHERE item_id = ?)
@@ -210,6 +215,19 @@ class BasketReader:
         with translate_errors("Reading member items"), self._database.connection() as db:
             for member_id, group in groupby(db.execute(_SELECT_MEMBER_ITEMS), key=_FIRST_COLUMN):
                 yield MemberItems(int(member_id), frozenset(str(row[1]) for row in group))
+
+    def iter_basket_lines(self) -> Generator[BasketLine, None, None]:
+        """Yield every basket line, with its quantity, in (basket_id, item_id) order.
+
+        Streams from one open connection like :meth:`iter_baskets`, for consumers that need
+        quantities or item identifiers rather than item-name sets.
+
+        Raises:
+            StorageError: If the database cannot be read (on the first ``next``).
+        """
+        with translate_errors("Reading basket lines"), self._database.connection() as db:
+            for row in db.execute(_SELECT_ALL_LINES):
+                yield line_from_row(row)
 
     def count_baskets_with_item(self, item_id: int) -> int:
         """Return how many baskets contain the item, e.g. to show what a rename affects.
