@@ -1,0 +1,79 @@
+"""Layering rules of docs/02 §1, enforced by scanning the source tree (FR-1.2).
+
+- Only ``ui/`` may import ``argparse`` or ``streamlit``.
+- Only ``storage/`` may contain SQL: neither SQL string literals nor ``.sql`` files elsewhere.
+"""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+PACKAGE_DIR = Path(__file__).resolve().parents[2] / "src" / "basket_analytics"
+UI_ONLY_MODULES = {"argparse", "streamlit"}
+SQL_PATTERN = re.compile(
+    r"\bSELECT\b[\s\S]*\bFROM\b"
+    r"|\bINSERT\s+(?:OR\s+\w+\s+)?INTO\b"
+    r"|\bUPDATE\s+\w+\s+SET\b"
+    r"|\bDELETE\s+FROM\b"
+    r"|\b(?:CREATE|DROP)\s+(?:TEMP\s+|UNIQUE\s+)?(?:TABLE|INDEX|VIEW|TRIGGER)\b"
+    r"|\bPRAGMA\s+\w+"
+    r"|\bBEGIN\s+(?:IMMEDIATE|EXCLUSIVE|DEFERRED|TRANSACTION)\b"
+    r"|\b(?:ANALYZE|COMMIT|ROLLBACK)\b"
+)
+
+
+def python_files() -> list[Path]:
+    return sorted(PACKAGE_DIR.rglob("*.py"))
+
+
+def layer_of(path: Path) -> str:
+    return path.relative_to(PACKAGE_DIR).parts[0]
+
+
+def imported_modules(path: Path) -> set[str]:
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.add(node.module.split(".")[0])
+    return modules
+
+
+def sql_literals(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and SQL_PATTERN.search(node.value)
+    ]
+
+
+def test_scan_finds_the_source_tree():
+    assert len(python_files()) > 10
+
+
+@pytest.mark.parametrize("path", python_files(), ids=lambda p: str(p.relative_to(PACKAGE_DIR)))
+def test_only_ui_imports_argparse_or_streamlit(path: Path):
+    if layer_of(path) == "ui":
+        return
+    assert imported_modules(path).isdisjoint(UI_ONLY_MODULES)
+
+
+@pytest.mark.parametrize("path", python_files(), ids=lambda p: str(p.relative_to(PACKAGE_DIR)))
+def test_only_storage_contains_sql(path: Path):
+    if layer_of(path) == "storage":
+        return
+    assert sql_literals(path) == []
+
+
+def test_sql_detector_recognises_the_repository_sql():
+    assert sql_literals(PACKAGE_DIR / "storage" / "repository.py")
+
+
+def test_sql_files_live_in_storage():
+    assert {layer_of(path) for path in PACKAGE_DIR.rglob("*.sql")} == {"storage"}
