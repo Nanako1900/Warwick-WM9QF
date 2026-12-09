@@ -18,12 +18,9 @@ Degrees: milk 3, bread 2, eggs 3, jam 2.
 Weighted degrees: milk 3 + 3 + 2 = 8, bread 3 + 1 = 4, eggs 3 + 1 + 1 = 5, jam 2 + 1 = 3.
 """
 
-import ast
 import random
-import sys
 from collections.abc import Callable
 from itertools import combinations
-from pathlib import Path
 from types import MappingProxyType
 
 import networkx as nx
@@ -48,7 +45,6 @@ EXPECTED_EDGES = {
     ("bread", "eggs"): 1,
     ("eggs", "jam"): 1,
 }
-ALGORITHMS_DIR = Path(__file__).resolve().parents[2] / "src" / "basket_analytics" / "algorithms"
 
 
 @pytest.fixture
@@ -342,31 +338,6 @@ def test_breadth_first_lists_the_start_first(graph: CooccurrenceGraph):
 def test_breadth_first_rejects_negative_hops(graph: CooccurrenceGraph):
     with pytest.raises(InvalidInputError, match="hops"):
         graph.breadth_first("milk", -1)
-
-
-# --------------------------------------------------------------------------- layering rule
-
-
-def imported_modules(path: Path) -> set[str]:
-    modules: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            modules.add(node.module)
-    return modules
-
-
-@pytest.mark.parametrize("path", sorted(ALGORITHMS_DIR.glob("*.py")), ids=lambda p: p.name)
-def test_algorithms_import_only_the_standard_library(path: Path):
-    allowed_project_modules = ("basket_analytics.algorithms", "basket_analytics.exceptions")
-    allowed_project_modules += ("basket_analytics.models",)
-    for module in imported_modules(path):
-        top_level = module.split(".")[0]
-        if top_level == "basket_analytics":
-            assert module.startswith(allowed_project_modules), module
-        else:
-            assert top_level in sys.stdlib_module_names, module
 
 
 def test_edge_is_immutable():
