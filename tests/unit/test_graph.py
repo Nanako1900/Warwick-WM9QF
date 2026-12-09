@@ -232,6 +232,22 @@ def test_removing_a_basket_that_was_never_added_is_rejected(
     assert snapshot(graph) == before
 
 
+def test_removing_an_items_last_basket_never_leaves_a_dangling_edge():
+    # Regression (docs/bug_log.md, 2026-12-09): {a, b} added twice, then {a} removed, which the
+    # graph cannot detect cheaply; a is left in 1 basket but with an edge of weight 2 to b.
+    # Removing {a, b} used to delete a while b still held an edge to it.
+    graph = CooccurrenceGraph.from_baskets([["a", "b"], ["a", "b"]])
+    graph.remove_basket(["a"])
+    before = snapshot(graph)
+
+    with pytest.raises(RecordNotFoundError, match="never added"):
+        graph.remove_basket(["a", "b"])
+
+    assert snapshot(graph) == before
+    assert dict(graph.neighbours("b")) == {"a": 2}
+    assert dict(graph.neighbours("a")) == {"b": 2}
+
+
 def test_remove_rejects_an_empty_basket(graph: CooccurrenceGraph):
     with pytest.raises(InvalidInputError, match="at least one item"):
         graph.remove_basket([])
