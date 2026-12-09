@@ -1,0 +1,114 @@
+[project]
+name = "basket-analytics"
+version = "0.1.0"
+description = "Supermarket basket data management and AI-ready analytics system"
+readme = "README.md"
+authors = [
+    { name = "Nanako1900", email = "73165489+Nanako1900@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.2",
+    "streamlit>=1.68.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.6,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.35",
+    "networkx>=3.6.1",
+    "pandas-stubs>=3.1.2.261202",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+# --------------------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = [
+    "golden: runs the pipeline on the real dataset and checks the reference numbers (docs/05 §3)",
+]
+filterwarnings = ["error"]
+
+# --------------------------------------------------------------------------- coverage
+[tool.coverage.run]
+source_pkgs = ["basket_analytics"]
+branch = true
+# NFR-6: the coverage target applies to everything except the presentation layer.
+omit = ["*/basket_analytics/ui/*"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 85
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "@(abc\\.)?abstractmethod",
+]
+
+# --------------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+# Design documents and coursework material are not code; never reformat them.
+extend-exclude = ["docs", "Markdown"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "N",        # pep8-naming
+    "D",        # pydocstyle
+    "ANN",      # type annotations
+    "I",        # import order
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "C4",       # comprehensions
+    "C90",      # McCabe complexity
+    "PT",       # pytest style
+    "RET",      # return statements
+    "ARG",      # unused arguments
+    "PTH",      # pathlib instead of os.path
+    "PL",       # pylint (includes PLR2004 magic values)
+    "RUF",      # ruff-specific
+    "S",        # bandit security checks
+    "T20",      # no print statements
+    "ERA",      # no commented-out code
+    "TID",      # tidy imports
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test functions are self-describing and asserts with literal expected values are the point.
+"tests/**" = ["D", "ANN", "S101", "PLR2004"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 50
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# --------------------------------------------------------------------------- pyright
+[tool.pyright]
+include = ["src", "tests"]
+strict = ["src"]
+pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
