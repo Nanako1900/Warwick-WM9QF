@@ -9,6 +9,7 @@ import pytest
 
 from basket_analytics.config import CONFIG_ENV_VAR
 from basket_analytics.storage.queries import QueryLibrary
+from basket_analytics.ui import cli_queries
 from basket_analytics.ui.cli import SUBCOMMANDS, main
 
 CONFIG_TEMPLATE = """\
@@ -253,20 +254,26 @@ def test_query_plans_cover_member_date_and_item_retrieval(tmp_path: Path, tiny_c
     }
 
 
-def test_queries_report_rows_cut_at_the_consoles_limit(
-    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+def test_queries_write_every_row_whatever_the_consoles_row_limit(
+    tmp_path: Path,
+    tiny_clean_csv: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ):
     config = ingested_config(tmp_path, tiny_clean_csv, sql_row_limit=2)
+    monkeypatch.setattr(cli_queries, "PREVIEW_ROWS", 2)
     capsys.readouterr()
 
     assert main(["--config", str(config), "queries"]) == 0
 
     out = capsys.readouterr().out
     evidence = tmp_path / SQL_EVIDENCE
-    assert len(read_csv(evidence / "Q06.csv")) == 1 + 2
-    assert "truncated" in next(line for line in out.splitlines() if "Q06" in line)
+    assert len(read_csv(evidence / "Q08.csv")) == 1 + 8
+    assert next(line for line in out.splitlines() if "Q08" in line).split()[-1] == "8"
     markdown = (evidence / "named_queries.md").read_text(encoding="utf-8")
-    assert "limit of 2 rows" in markdown
+    q08 = markdown[markdown.index("## Q08") : markdown.index("## Q09")]
+    assert "showing 2 of 8 rows" in q08
+    assert q08.count("\n| ") == 1 + 2  # header and two rows
 
 
 def test_queries_are_recorded_in_the_activity_log(tmp_path: Path, tiny_clean_csv: Path):

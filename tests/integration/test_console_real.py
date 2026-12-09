@@ -18,15 +18,22 @@ from tests.support.console import assert_refused, snapshot
 
 from basket_analytics.config import AppConfig
 from basket_analytics.exceptions import QueryError
+from basket_analytics.models import SqlValue
 from basket_analytics.storage.console import SqlConsole
-from basket_analytics.storage.database import DatabaseManager
+from basket_analytics.storage.database import MAX_VALUE_BYTES, DatabaseManager
+from basket_analytics.storage.queries import UNLIMITED, NamedQuery, QueryLibrary
+from basket_analytics.storage.reader import BasketReader
 from basket_analytics.ui.cli import main
+from basket_analytics.ui.cli_queries import example_parameters
 
 pytestmark = pytest.mark.golden
 
 PROJECT_CONFIG = Path(__file__).resolve().parents[2] / "config.toml"
 REAL_ITEMS = 167
 REAL_LINES = 38_006
+REAL_MEMBERS = 3_898
+LARGEST_NAMED_QUERY_VALUE = 25  # bytes: "packaged fruit/vegetables"
+ALL_LINES_CONCATENATED = 435_270  # bytes: group_concat(item_name, ';') over v_basket_lines
 # The time limit is checked every 1,000 virtual-machine instructions; the grace only absorbs
 # a slow or busy test machine.
 TIMEOUT_GRACE_SECS = 1.5
@@ -136,6 +143,57 @@ def test_sql_06_endless_query_stops_at_the_configured_time_limit(
     assert snapshot(real_copy) == before
 
 
+def every_row_parameters(query: NamedQuery, settings: AppConfig) -> dict[str, SqlValue]:
+    """Example parameters, with every row (``n`` = -1) where a query has a limit."""
+    params = example_parameters(query, settings.analytics)
+    return {name: UNLIMITED if name == "n" else value for name, value in params.items()}
+
+
+def value_bytes(value: SqlValue) -> int:
+    """Size of a text or BLOB value as SQLite stores it; numbers and NULL count as 0."""
+    if isinstance(value, str):
+        return len(value.encode())
+    if isinstance(value, bytes):
+        return len(value)
+    return 0
+
+
+def test_largest_named_query_value_is_far_below_the_size_limit(
+    real_db: DatabaseManager, settings: AppConfig
+):
+    reader = BasketReader(real_db)
+    largest = max(
+        value_bytes(value)
+        for query in QueryLibrary()
+        for row in reader.run_named(query.query_id, every_row_parameters(query, settings)).rows
+        for value in row
+    )
+
+    assert largest == LARGEST_NAMED_QUERY_VALUE
+    assert ALL_LINES_CONCATENATED < MAX_VALUE_BYTES
+
+
+@pytest.mark.parametrize("query", list(QueryLibrary()), ids=lambda query: query.query_id)
+def test_every_named_query_runs_under_the_size_limit(
+    real_db: DatabaseManager, settings: AppConfig, query: NamedQuery
+):
+    console = console_for(real_db, settings)
+
+    result = console.run_named(query.query_id, every_row_parameters(query, settings))
+
+    assert result.columns
+
+
+def test_legitimate_large_aggregate_fits_the_size_limit(
+    real_db: DatabaseManager, settings: AppConfig
+):
+    console = console_for(real_db, settings)
+
+    result = console.execute("SELECT length(group_concat(item_name, ';')) FROM v_basket_lines")
+
+    assert result.rows == ((ALL_LINES_CONCATENATED,),)
+
+
 def test_monthly_baskets_through_the_console(real_db: DatabaseManager, settings: AppConfig):
     result = console_for(real_db, settings).run_named("Q05")
 
@@ -185,6 +243,13 @@ def test_golden_queries_overview(evidence: Path):
         "2014-01-01",
         "2015-12-30",
     ]
+
+
+def test_golden_queries_csvs_are_complete(evidence: Path):
+    assert len(read_csv(evidence / "Q12.csv")) == 1 + REAL_MEMBERS
+    assert len(read_csv(evidence / "Q06.csv")) == 1 + 728
+    markdown = (evidence / "named_queries.md").read_text(encoding="utf-8")
+    assert "showing 10 of 3,898 rows" in markdown
 
 
 def test_golden_queries_top_pair(evidence: Path):

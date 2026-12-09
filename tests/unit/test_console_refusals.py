@@ -1,11 +1,13 @@
 """Statements the SQL console must refuse, each leaving the database unchanged (docs/01 §3).
 
 T-SQL-02 (writes), T-SQL-03 (``ATTACH`` then ``DELETE``), T-SQL-04 (``VACUUM INTO``,
-``PRAGMA``, temporary tables), more than one statement, and an adversarial set of our own.
+``PRAGMA``, temporary tables), more than one statement, an adversarial set of our own, and
+values beyond the size limit (``SQLITE_LIMIT_LENGTH``).
 Every refusal is checked three ways by ``assert_refused``: ``QueryError`` is raised, the
 database file is byte-for-byte the same, and no file has appeared next to it.
 """
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,7 @@ from tests.support.console import ROW_LIMIT, TIMEOUT_SECS, assert_refused, items
 
 from basket_analytics.exceptions import QueryError
 from basket_analytics.storage.console import SqlConsole
-from basket_analytics.storage.database import DatabaseManager
+from basket_analytics.storage.database import MAX_VALUE_BYTES, DatabaseManager
 
 TINY_ITEMS = 5
 
@@ -217,3 +219,61 @@ def test_explain_refuses_what_execute_refuses(console: SqlConsole, loaded_db: Da
         console.explain("DELETE FROM items")
 
     assert snapshot(loaded_db) == before
+
+
+# --------------------------------------------------------------------------- size limit
+
+OVERSIZED = [
+    pytest.param("SELECT zeroblob(1000000000)", id="zeroblob-1e9"),
+    pytest.param("SELECT length(zeroblob(1000000000))", id="length-of-zeroblob"),
+    pytest.param("SELECT randomblob(1000000000)", id="randomblob-1e9"),
+    pytest.param(f"SELECT zeroblob({MAX_VALUE_BYTES + 1})", id="one-byte-over"),
+    pytest.param(
+        "WITH RECURSIVE r(s, n) AS (SELECT 'x', 0 UNION ALL "
+        "SELECT replace(s, 'x', 'xx'), n + 1 FROM r WHERE n < 25) SELECT max(length(s)) FROM r",
+        id="doubling-replace",
+    ),
+    pytest.param(
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000) "
+        "SELECT length(group_concat(printf('%020d', x))) FROM c",
+        id="runaway-group-concat",
+    ),
+    pytest.param(f"SELECT length('{'x' * (MAX_VALUE_BYTES + 1)}')", id="oversized-literal"),
+]
+
+
+@pytest.mark.parametrize("sql", OVERSIZED)
+def test_values_beyond_the_size_limit_are_refused(
+    console: SqlConsole, loaded_db: DatabaseManager, sql: str
+):
+    error = assert_refused(console, loaded_db, sql, "string or blob too big")
+
+    assert f"limit of {MAX_VALUE_BYTES:,} bytes" in str(error)
+
+
+def test_oversized_parameter_is_refused(console: SqlConsole, loaded_db: DatabaseManager):
+    before = snapshot(loaded_db)
+
+    with pytest.raises(QueryError, match="too big"):
+        console.execute("SELECT length(?)", ("x" * (MAX_VALUE_BYTES + 1),))
+
+    assert snapshot(loaded_db) == before
+
+
+def test_values_up_to_the_limit_are_allowed(console: SqlConsole):
+    result = console.execute(f"SELECT length(zeroblob({MAX_VALUE_BYTES}))")
+
+    assert result.rows == ((MAX_VALUE_BYTES,),)
+
+
+def test_printf_beyond_the_limit_gives_null_without_allocating(console: SqlConsole):
+    # SQLite's printf() reports an oversized result as NULL rather than as an error.
+    assert console.execute("SELECT printf('%.*c', 100000000, 'x')").rows == ((None,),)
+
+
+def test_the_size_limit_is_set_on_the_restricted_connection(loaded_db: DatabaseManager):
+    with loaded_db.open_restricted(TIMEOUT_SECS) as connection:
+        assert connection.getlimit(sqlite3.SQLITE_LIMIT_LENGTH) == MAX_VALUE_BYTES
+        connection.set_authorizer(None)  # the limit does not depend on the authorizer
+        with pytest.raises(sqlite3.DataError, match="too big"):
+            connection.execute(f"SELECT zeroblob({MAX_VALUE_BYTES + 1})")
