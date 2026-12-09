@@ -1,0 +1,150 @@
+"""Tests for DataLoader (FR-2.1, T-LOAD-01 to T-LOAD-06)."""
+
+import hashlib
+import re
+from pathlib import Path
+
+import pytest
+
+from basket_analytics.exceptions import DataLoadError, MissingColumnsError
+from basket_analytics.ingestion.loader import REQUIRED_COLUMNS, DataLoader
+
+HEADER = "Member_number,Date,itemDescription\n"
+
+
+def write_csv(directory: Path, text: str, name: str = "data.csv") -> Path:
+    path = directory / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def loader() -> DataLoader:
+    return DataLoader()
+
+
+def test_load_01_normal_file(loader: DataLoader, tiny_clean_csv: Path):
+    loaded = loader.load(tiny_clean_csv)
+
+    assert list(loaded.frame.columns) == list(REQUIRED_COLUMNS)
+    assert len(loaded.frame) == 12
+    assert loaded.frame.iloc[0].tolist() == ["1", "05-01-2015", "milk"]
+    assert loaded.source == tiny_clean_csv
+    assert loaded.md5 == hashlib.md5(tiny_clean_csv.read_bytes(), usedforsecurity=False).hexdigest()
+
+
+def test_load_01_values_are_read_as_text(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, HEADER + "007,05-01-2015,1.50\n")
+
+    row = loader.load(path).frame.iloc[0].tolist()
+
+    assert row == ["007", "05-01-2015", "1.50"]
+
+
+def test_load_02_missing_file_names_the_path(loader: DataLoader, tmp_path: Path):
+    missing = tmp_path / "no_such_file.csv"
+
+    with pytest.raises(DataLoadError, match=r"no_such_file\.csv"):
+        loader.load(missing)
+
+
+def test_load_02_directory_instead_of_file(loader: DataLoader, tmp_path: Path):
+    with pytest.raises(DataLoadError, match=re.escape(str(tmp_path))):
+        loader.load(tmp_path)
+
+
+def test_load_03_missing_column_is_named(loader: DataLoader, missing_column_csv: Path):
+    with pytest.raises(MissingColumnsError, match="'Date'") as caught:
+        loader.load(missing_column_csv)
+
+    assert caught.value.missing == ("Date",)
+    assert "missing_column.csv" in str(caught.value)
+
+
+def test_load_03_configured_required_columns_are_checked(tiny_clean_csv: Path):
+    loader = DataLoader(required_columns=("Member_number", "Date", "itemDescription", "Store"))
+
+    with pytest.raises(MissingColumnsError, match="'Store'"):
+        loader.load(tiny_clean_csv)
+
+
+def test_load_04_header_whitespace_is_stripped(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, " Member_number , Date ,itemDescription \n1,05-01-2015,milk\n")
+
+    loaded = loader.load(path)
+
+    assert list(loaded.frame.columns) == list(REQUIRED_COLUMNS)
+    assert len(loaded.frame) == 1
+
+
+def test_load_04_extra_columns_are_kept(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, "Store," + HEADER.strip() + "\nS1,1,05-01-2015,milk\n")
+
+    loaded = loader.load(path)
+
+    assert list(loaded.frame.columns) == ["Store", *REQUIRED_COLUMNS]
+
+
+def test_load_04_byte_order_mark_is_ignored(loader: DataLoader, tmp_path: Path):
+    path = tmp_path / "bom.csv"
+    path.write_bytes(b"\xef\xbb\xbf" + (HEADER + "1,05-01-2015,milk\n").encode("utf-8"))
+
+    assert list(loader.load(path).frame.columns) == list(REQUIRED_COLUMNS)
+
+
+def test_load_05_empty_file_raises_a_clear_error(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, "")
+
+    with pytest.raises(DataLoadError, match="empty"):
+        loader.load(path)
+
+
+def test_load_05_header_only_gives_an_empty_frame(loader: DataLoader, tmp_path: Path):
+    loaded = loader.load(write_csv(tmp_path, HEADER))
+
+    assert list(loaded.frame.columns) == list(REQUIRED_COLUMNS)
+    assert loaded.frame.empty
+
+
+def test_load_06_na_like_item_names_stay_strings(loader: DataLoader, tmp_path: Path):
+    rows = "".join(f"1,05-01-2015,{name}\n" for name in ["NA", "null", "None", "N/A", "nan", ""])
+    path = write_csv(tmp_path, HEADER + rows)
+
+    items = loader.load(path).frame["itemDescription"].tolist()
+
+    assert items == ["NA", "null", "None", "N/A", "nan", ""]
+
+
+def test_short_row_gives_empty_strings(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, HEADER + "1,05-01-2015\n")
+
+    assert loader.load(path).frame.iloc[0].tolist() == ["1", "05-01-2015", ""]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "1,05-01-2015,milk,extra\n2,05-01-2015,bread\n",  # pandas would shift the columns
+        "1,05-01-2015,milk\n2,05-01-2015,bread,extra\n",
+    ],
+)
+def test_row_with_too_many_fields_is_an_error(loader: DataLoader, tmp_path: Path, body: str):
+    path = write_csv(tmp_path, HEADER + body)
+
+    with pytest.raises(DataLoadError, match=r"data\.csv"):
+        loader.load(path)
+
+
+def test_unterminated_quote_is_an_error(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, HEADER + '1,05-01-2015,"milk\n')
+
+    with pytest.raises(DataLoadError, match=r"data\.csv"):
+        loader.load(path)
+
+
+def test_file_that_is_not_utf8_is_an_error(loader: DataLoader, tmp_path: Path):
+    path = tmp_path / "latin1.csv"
+    path.write_bytes((HEADER + "1,05-01-2015,crème\n").encode("latin-1"))
+
+    with pytest.raises(DataLoadError, match="UTF-8"):
+        loader.load(path)
