@@ -32,6 +32,41 @@ class Basket:
 
 
 @dataclass(frozen=True)
+class BasketItems:
+    """One basket reduced to the set of distinct item names it contains (docs/03 §6, §8).
+
+    Quantities are left out: co-occurrence and the AI-ready transaction list count each item
+    once per basket (docs/03 §2).
+    """
+
+    basket_id: int
+    basket_key: str
+    member_id: int
+    basket_date: date
+    items: frozenset[str]
+
+
+@dataclass(frozen=True)
+class MemberItems:
+    """Every distinct item one member bought, over all of their baskets (FR-4.15)."""
+
+    member_id: int
+    items: frozenset[str]
+
+
+SqlValue = int | float | str | bytes | None
+"""A value SQLite can store, bind as a parameter or return in a result row."""
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    """The column names and rows returned by a query."""
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[SqlValue, ...], ...]
+
+
+@dataclass(frozen=True)
 class BasketFilter:
     """Search criteria for basket lines; ``None`` means "do not filter on this field".
 

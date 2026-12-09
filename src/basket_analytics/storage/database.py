@@ -8,16 +8,25 @@ Connections are opened with ``isolation_level=None`` so that transactions are co
 explicitly with ``BEGIN IMMEDIATE`` / ``COMMIT`` / ``ROLLBACK``. In any other mode the driver
 may have a transaction open already, and ``PRAGMA foreign_keys = ON`` is silently ignored
 inside a transaction; the setting is therefore read back on every connection.
+
+Only :meth:`DatabaseManager.create_schema` may create the database file. Every other
+connection is opened with the URI option ``mode=rw``, so reading or writing before any data
+has been imported reports that clearly instead of leaving an empty file behind.
 """
 
 import sqlite3
 import uuid
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from importlib import resources
 from pathlib import Path
 
-from basket_analytics.exceptions import ConfigError, RecordConflictError, StorageError
+from basket_analytics.exceptions import (
+    ConfigError,
+    InvalidInputError,
+    RecordConflictError,
+    StorageError,
+)
 
 Connector = Callable[..., sqlite3.Connection]
 """Signature of :func:`sqlite3.connect`; replaceable so tests can simulate faulty drivers."""
@@ -32,6 +41,8 @@ _BEGIN = "BEGIN IMMEDIATE"
 _COMMIT = "COMMIT"
 _ROLLBACK = "ROLLBACK"
 _INSERT_INSTANCE_ID = "INSERT OR IGNORE INTO meta (key, value) VALUES ('instance_id', ?)"
+_EXISTING_FILE_MODE = "?mode=rw"
+"""URI query that opens an existing database for reading and writing but never creates one."""
 
 
 @contextmanager
@@ -39,7 +50,9 @@ def translate_errors(action: str) -> Generator[None, None, None]:
     """Re-raise ``sqlite3`` exceptions from the enclosed block as domain exceptions.
 
     Constraint violations become :class:`RecordConflictError`; every other database error
-    becomes :class:`StorageError`. Other exceptions pass through unchanged.
+    becomes :class:`StorageError`. An integer too large for SQLite cannot even be bound and
+    makes ``sqlite3`` raise :class:`OverflowError`, which becomes :class:`InvalidInputError`.
+    Other exceptions pass through unchanged.
 
     Args:
         action: What was being attempted, used as the start of the error message.
@@ -50,6 +63,8 @@ def translate_errors(action: str) -> Generator[None, None, None]:
         raise RecordConflictError(f"{action} violates a database constraint: {error}") from error
     except sqlite3.Error as error:
         raise StorageError(f"{action} failed: {error}") from error
+    except OverflowError as error:
+        raise InvalidInputError(f"{action} failed: a number is too large: {error}") from error
 
 
 def load_schema() -> str:
@@ -64,7 +79,8 @@ class DatabaseManager:
         """Create a manager; no connection is opened until one is needed.
 
         Args:
-            path: The database file. It and its parent directory are created on first use.
+            path: The database file. It and its parent directory are created by
+                :meth:`create_schema` and by nothing else.
             connector: Function used to open connections, :func:`sqlite3.connect` by default.
         """
         self._path = path
@@ -79,11 +95,14 @@ class DatabaseManager:
     def connection(self) -> Generator[sqlite3.Connection, None, None]:
         """Open a connection in autocommit mode, with foreign keys on, and close it afterwards.
 
+        The database file must already exist; it is never created here.
+
         Raises:
-            ConfigError: If the directory cannot be created or foreign keys cannot be enabled.
-            StorageError: If the database cannot be opened.
+            ConfigError: If foreign keys cannot be enabled.
+            StorageError: If the file does not exist (no data has been imported yet) or the
+                database cannot be opened.
         """
-        connection = self._open()
+        connection = self._open(create=False)
         try:
             yield connection
         finally:
@@ -120,21 +139,26 @@ class DatabaseManager:
         """
         script = load_schema()
         with translate_errors(f"Creating the database schema in {self._path}"):
-            with self.connection() as connection:
+            with closing(self._open(create=True)) as connection:
                 # executescript() commits any open transaction before it runs, so it is only
                 # ever called on a fresh connection; the explicit BEGIN/COMMIT make it atomic.
                 connection.executescript(f"{_BEGIN};\n{script}\n{_COMMIT};")
             with self.transaction() as connection:
                 connection.execute(_INSERT_INSTANCE_ID, (uuid.uuid4().hex,))
 
-    def _open(self) -> sqlite3.Connection:
+    def _open(self, *, create: bool) -> sqlite3.Connection:
+        if create:
+            self._create_directory()
+            target: Path | str = self._path
+        elif self._path.exists():
+            target = self._path.resolve().as_uri() + _EXISTING_FILE_MODE
+        else:
+            raise StorageError(
+                f"No data has been imported yet: the database {self._path} does not exist. "
+                "Load the dataset first."
+            )
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            message = f"Cannot create the directory for the database {self._path}: {error}"
-            raise ConfigError(message) from error
-        try:
-            connection = self._connector(self._path, isolation_level=None)
+            connection = self._connector(target, isolation_level=None, uri=not create)
         except sqlite3.Error as error:
             raise StorageError(f"Cannot open the database {self._path}: {error}") from error
         try:
@@ -143,6 +167,13 @@ class DatabaseManager:
             connection.close()
             raise
         return connection
+
+    def _create_directory(self) -> None:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            message = f"Cannot create the directory for the database {self._path}: {error}"
+            raise ConfigError(message) from error
 
     def _enable_foreign_keys(self, connection: sqlite3.Connection) -> None:
         with translate_errors(f"Opening the database {self._path}"):
