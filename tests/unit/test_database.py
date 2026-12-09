@@ -11,6 +11,7 @@ import pytest
 
 from basket_analytics.exceptions import (
     ConfigError,
+    InvalidInputError,
     RecordConflictError,
     StorageError,
 )
@@ -176,6 +177,7 @@ def connect_inside_open_transaction(path: Path, **kwargs: Any) -> sqlite3.Connec
 
 
 def test_db_06_foreign_key_read_back_failure_raises_config_error(tmp_path: Path):
+    DatabaseManager(tmp_path / "basket.db").create_schema()
     database = DatabaseManager(tmp_path / "basket.db", connector=connect_inside_open_transaction)
 
     with pytest.raises(ConfigError, match="foreign"), database.connection():
@@ -220,6 +222,8 @@ def test_translate_errors_maps_sqlite_exceptions():
         raise sqlite3.IntegrityError("UNIQUE constraint failed: items.name")
     with pytest.raises(StorageError, match="Reading"), translate_errors("Reading"):
         raise sqlite3.OperationalError("database is locked")
+    with pytest.raises(InvalidInputError, match="too large"), translate_errors("Binding"):
+        raise OverflowError("Python int too large to convert to SQLite INTEGER")
     with pytest.raises(KeyError), translate_errors("Other"):
         raise KeyError("not a database error")
 
@@ -239,3 +243,28 @@ def test_error_after_the_transaction_already_ended_keeps_the_original_error(
 
     with tmp_db.connection() as connection:
         assert connection.execute("SELECT COUNT(*) FROM members").fetchone() == (0,)
+
+
+def test_connecting_to_a_missing_file_creates_nothing(tmp_path: Path):
+    database = DatabaseManager(tmp_path / "data" / "basket.db")
+
+    with pytest.raises(StorageError, match="No data has been imported"), database.connection():
+        pass
+    with pytest.raises(StorageError, match="No data has been imported"), database.transaction():
+        pass
+
+    assert not (tmp_path / "data").exists()
+
+
+def test_only_create_schema_creates_the_file(tmp_path: Path):
+    database = DatabaseManager(tmp_path / "data" / "basket.db")
+
+    database.create_schema()
+
+    with database.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM items").fetchone() == (0,)
+
+
+def test_existing_path_that_is_not_a_file_cannot_be_read(tmp_path: Path):
+    with pytest.raises(StorageError, match="Cannot open"), DatabaseManager(tmp_path).connection():
+        pass

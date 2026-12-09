@@ -71,8 +71,9 @@ def test_only_storage_contains_sql(path: Path):
     assert sql_literals(path) == []
 
 
-def test_sql_detector_recognises_the_repository_sql():
-    assert sql_literals(PACKAGE_DIR / "storage" / "repository.py")
+@pytest.mark.parametrize("module", ["reader.py", "writer.py", "queries.py", "filters.py"])
+def test_sql_detector_recognises_the_repository_sql(module: str):
+    assert sql_literals(PACKAGE_DIR / "storage" / module)
 
 
 def test_sql_files_live_in_storage():

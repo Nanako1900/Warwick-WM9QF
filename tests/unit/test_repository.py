@@ -231,7 +231,9 @@ def test_ver_01_item_rename_increases_version(
 
 
 def test_reading_a_database_without_schema_raises_storage_error(tmp_path: Path):
-    repository = BasketRepository(DatabaseManager(tmp_path / "empty.db"))
+    path = tmp_path / "empty.db"
+    path.touch()  # an empty file is a valid SQLite database with no tables
+    repository = BasketRepository(DatabaseManager(path))
 
     with pytest.raises(StorageError, match="no such table"):
         repository.table_counts()
