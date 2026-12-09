@@ -12,9 +12,17 @@ inside a transaction; the setting is therefore read back on every connection.
 Only :meth:`DatabaseManager.create_schema` may create the database file. Every other
 connection is opened with the URI option ``mode=rw``, so reading or writing before any data
 has been imported reports that clearly instead of leaving an empty file behind.
+
+:meth:`DatabaseManager.open_restricted` provides the connection for SQL the user types on the
+SQL page (docs/01 §3, docs/02 §1). ``mode=ro`` alone is not enough there: it binds only the
+main database, and a database attached with ``ATTACH`` is writable even if it is the same
+file. The restricted connection therefore has four layers: it is new for every statement and
+read-only; an authorizer allows only what reading needs; no database may be attached; and a
+progress handler stops statements that run past a time limit.
 """
 
 import sqlite3
+import time
 import uuid
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
@@ -43,6 +51,29 @@ _ROLLBACK = "ROLLBACK"
 _INSERT_INSTANCE_ID = "INSERT OR IGNORE INTO meta (key, value) VALUES ('instance_id', ?)"
 _EXISTING_FILE_MODE = "?mode=rw"
 """URI query that opens an existing database for reading and writing but never creates one."""
+_READ_ONLY_FILE_MODE = "?mode=ro"
+"""URI query that opens an existing database for reading only."""
+
+RESTRICTED_ACTIONS = frozenset(
+    {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+)
+"""Authorizer actions the restricted connection allows (docs/01 §3); every other is denied."""
+
+DENIED_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit"})
+"""Functions refused although ``SQLITE_FUNCTION`` is allowed, because they reach beyond the data.
+
+``load_extension`` loads native code (the driver disables it by default; this does not rely on
+that). ``fts3_tokenizer`` registers a tokenizer by memory address. ``readfile``, ``writefile``
+and ``edit`` are file and editor functions of the ``sqlite3`` shell, refused in case a build
+ever registers them. Every other function stays available: the requirement is that built-in
+functions keep working, and the set of built-ins differs between SQLite versions and builds.
+"""
+
+MAX_ATTACHED_DATABASES = 0
+"""``SQLITE_LIMIT_ATTACHED`` of the restricted connection: a second barrier against ``ATTACH``."""
+
+PROGRESS_CHECK_INSTRUCTIONS = 1_000
+"""Virtual-machine instructions between two checks of the time limit (microseconds of work)."""
 
 
 @contextmanager
@@ -65,6 +96,41 @@ def translate_errors(action: str) -> Generator[None, None, None]:
         raise StorageError(f"{action} failed: {error}") from error
     except OverflowError as error:
         raise InvalidInputError(f"{action} failed: a number is too large: {error}") from error
+
+
+def restricted_authorizer(
+    action: int,
+    _table_or_object: str | None,
+    name: str | None,
+    _database: str | None,
+    _trigger_or_view: str | None,
+) -> int:
+    """Decide whether the restricted connection may compile one action (docs/01 §3).
+
+    SQLite calls this while it compiles a statement, once for every action the statement
+    would perform, including those inside views and inside SQLite's own helper statements
+    (``VACUUM`` runs an ``ATTACH``). Only :data:`RESTRICTED_ACTIONS` are allowed, and of the
+    functions all but :data:`DENIED_FUNCTIONS`. Reads are allowed for every table and view,
+    including ``sqlite_master``: the connection is read-only and nothing can be attached, so
+    every readable object is part of this database, and the schema is no secret (it is a
+    deliverable).
+
+    Args:
+        action: The ``SQLITE_*`` action code.
+        _table_or_object: First detail; for a read, the table.
+        name: Second detail; for a function, its name (SQLite passes the canonical lower-case
+            spelling, which is lower-cased again here in case a build ever does not).
+        _database: The schema the action is in, such as ``"main"``.
+        _trigger_or_view: The trigger or view that caused the action, if any.
+
+    Returns:
+        ``SQLITE_OK`` to allow the action, ``SQLITE_DENY`` to fail the statement.
+    """
+    if action not in RESTRICTED_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION and (name or "").lower() in DENIED_FUNCTIONS:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
 
 
 def load_schema() -> str:
@@ -127,6 +193,42 @@ class DatabaseManager:
                 raise
             connection.execute(_COMMIT)
 
+    @contextmanager
+    def open_restricted(self, timeout_secs: float) -> Generator[sqlite3.Connection, None, None]:
+        """Open a new restricted read-only connection for user-written SQL; close it afterwards.
+
+        The four layers of docs/01 §3, in the order they are applied:
+
+        1. The connection is opened with ``mode=ro`` and closed when the block ends; it is never
+           cached or shared. ``SqlConsole`` opens one per statement, so no state carries over
+           from one statement to the next.
+        2. ``SQLITE_LIMIT_ATTACHED`` is 0, so ``ATTACH`` fails even without the authorizer.
+        3. :func:`restricted_authorizer` refuses every action except reading; this rejects
+           ``ATTACH``, ``VACUUM INTO``, ``PRAGMA``, temporary tables, transactions and writes.
+           Installing it expires every statement compiled before, so the ``PRAGMA`` statements
+           used while opening cannot be reused without being authorized again.
+        4. A progress handler interrupts any statement still running ``timeout_secs`` after
+           the connection was opened; SQLite then raises ``OperationalError("interrupted")``.
+
+        Foreign keys are switched on and read back first, as on every connection, before the
+        authorizer would refuse the ``PRAGMA``. The cap on the number of rows is applied by the
+        caller, :class:`~basket_analytics.storage.console.SqlConsole`.
+
+        Args:
+            timeout_secs: Time limit for everything done on the connection, in seconds.
+
+        Raises:
+            ConfigError: If foreign keys cannot be enabled.
+            StorageError: If the file does not exist (no data has been imported yet) or the
+                database cannot be opened.
+        """
+        connection = self._open(create=False, uri_mode=_READ_ONLY_FILE_MODE)
+        try:
+            _restrict(connection, timeout_secs)
+            yield connection
+        finally:
+            connection.close()
+
     def create_schema(self) -> None:
         """Create every table, trigger, index and view if absent, and the instance identifier.
 
@@ -146,12 +248,12 @@ class DatabaseManager:
             with self.transaction() as connection:
                 connection.execute(_INSERT_INSTANCE_ID, (uuid.uuid4().hex,))
 
-    def _open(self, *, create: bool) -> sqlite3.Connection:
+    def _open(self, *, create: bool, uri_mode: str = _EXISTING_FILE_MODE) -> sqlite3.Connection:
         if create:
             self._create_directory()
             target: Path | str = self._path
         elif self._path.exists():
-            target = self._path.resolve().as_uri() + _EXISTING_FILE_MODE
+            target = self._path.resolve().as_uri() + uri_mode
         else:
             raise StorageError(
                 f"No data has been imported yet: the database {self._path} does not exist. "
@@ -184,3 +286,13 @@ class DatabaseManager:
                 f"Could not enable foreign keys on the database {self._path}: the connection "
                 "must be opened in autocommit mode (isolation_level=None) with no open transaction"
             )
+
+
+def _restrict(connection: sqlite3.Connection, timeout_secs: float) -> None:
+    """Apply layers 2 to 4 of :meth:`DatabaseManager.open_restricted` to a new connection."""
+    connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, MAX_ATTACHED_DATABASES)
+    connection.set_authorizer(restricted_authorizer)
+    deadline = time.monotonic() + timeout_secs
+    connection.set_progress_handler(
+        lambda: time.monotonic() > deadline, PROGRESS_CHECK_INSTRUCTIONS
+    )

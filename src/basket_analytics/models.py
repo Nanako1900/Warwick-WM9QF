@@ -212,3 +212,17 @@ class DataVersion:
 
     instance_id: str
     data_version: int
+
+
+@dataclass(frozen=True)
+class ConsoleResult(QueryResult):
+    """A result from the SQL console, which returns at most ``row_limit`` rows (docs/01 §3).
+
+    Attributes:
+        truncated: True if the statement produced more than ``row_limit`` rows; only the
+            first ``row_limit`` of them are in ``rows``.
+        row_limit: The cap on the number of rows that applied.
+    """
+
+    truncated: bool
+    row_limit: int
