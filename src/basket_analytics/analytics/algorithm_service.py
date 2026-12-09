@@ -1,0 +1,245 @@
+"""The algorithms of docs/04 served from a basket store (docs/02 §3, docs/04 §2.5).
+
+:class:`AlgorithmService` builds co-occurrence graphs from a
+:class:`~basket_analytics.storage.store.BasketStore` and answers the ALG-1 to ALG-5 questions
+on them. Two scopes are offered (FR-4.15): a basket is one member's shopping on one day, or
+everything one member ever bought.
+
+Keeping the graphs in step with the database: each scope's graph is held in an immutable
+snapshot together with the data version (``instance_id`` and ``data_version``) read just before
+the data. Every call reads the store's current version; if it differs, a NEW snapshot with a
+NEW graph is built and swapped in. A graph that is in use is never changed, so a cached
+service shared by several dashboard sessions never exposes a half-built graph. The version
+lives in the database, maintained by triggers, so a write through any repository object is
+seen (T-ALG-04).
+
+The permutation null model is too slow to run on every request (seconds, docs/04 §7.4), so it
+runs only when :meth:`AlgorithmService.validate_associations` is called. Its result is kept
+with the data version it was computed for, and recommendations carry its per-pair annotation
+only while the data are unchanged.
+"""
+
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
+
+from basket_analytics.algorithms.familywise import SignificanceState
+from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
+from basket_analytics.algorithms.metrics import RankingMetric, metric_by_name
+from basket_analytics.algorithms.recommend import (
+    HubItem,
+    ItemTriple,
+    frequent_triples,
+    hub_items,
+    recommend,
+    top_pairs,
+)
+from basket_analytics.algorithms.validation import (
+    DEFAULT_INDICATOR_MIN_COUNT,
+    DEFAULT_REPETITIONS,
+    DEFAULT_SEED,
+    AssociationValidator,
+    RawRow,
+)
+from basket_analytics.algorithms.validation_results import PairDeviation, ValidationResult
+from basket_analytics.models import BasketLine, DataVersion, Recommendation
+from basket_analytics.storage.store import BasketStore
+from basket_analytics.validation import normalise_item_name
+
+
+class Scope(StrEnum):
+    """What counts as one "basket" when items are paired (FR-4.15)."""
+
+    BASKET = "basket"
+    """One member's purchases on one day."""
+
+    MEMBER = "member"
+    """Everything one member bought on any day."""
+
+
+@dataclass(frozen=True)
+class AnnotatedRecommendation:
+    """A recommendation together with the null-model result for its pair (docs/04 §7.4).
+
+    Attributes:
+        recommendation: Item, baskets together, confidence and lift.
+        deviation: The pair's z-score and significance states, or ``None`` if no association
+            validation has been run on the current data for this scope.
+    """
+
+    recommendation: Recommendation
+    deviation: PairDeviation | None
+
+    @property
+    def state(self) -> SignificanceState | None:
+        """The pair's significance state, or ``None`` without a current validation.
+
+        The state within the family of pairs at or above the validation threshold is used
+        when the pair belongs to it; otherwise the state within all pairs that occur.
+        """
+        if self.deviation is None:
+            return None
+        return self.deviation.frequent_state or self.deviation.state
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """One scope's graph and baskets, labelled with the data version they were read at."""
+
+    version: DataVersion
+    graph: CooccurrenceGraph
+    baskets: tuple[frozenset[str], ...]
+
+
+def _basket_sets(store: BasketStore) -> Iterator[frozenset[str]]:
+    return (basket.items for basket in store.iter_baskets())
+
+
+def _member_sets(store: BasketStore) -> Iterator[frozenset[str]]:
+    return (member.items for member in store.iter_member_items())
+
+
+def _basket_key(line: BasketLine) -> str:
+    return line.basket_key
+
+
+def _member_key(line: BasketLine) -> str:
+    return str(line.member_id)
+
+
+_GROUPS: Mapping[Scope, Callable[[BasketStore], Iterator[frozenset[str]]]] = MappingProxyType(
+    {Scope.BASKET: _basket_sets, Scope.MEMBER: _member_sets}
+)
+"""How each scope reads its item sets from the store."""
+
+_ROW_KEYS: Mapping[Scope, Callable[[BasketLine], str]] = MappingProxyType(
+    {Scope.BASKET: _basket_key, Scope.MEMBER: _member_key}
+)
+"""How each scope keys a raw row for the null model."""
+
+
+class AlgorithmService:
+    """Recommendations, rankings, traversal and validation on graphs built from a store."""
+
+    def __init__(self, store: BasketStore) -> None:
+        """Create the service; graphs are built on first use.
+
+        Args:
+            store: Where the data come from: the SQLite repository or any other store.
+        """
+        self._store = store
+        self._snapshots: dict[Scope, _Snapshot] = {}
+        self._validations: dict[Scope, tuple[DataVersion, ValidationResult]] = {}
+
+    def recommend(
+        self,
+        item: str,
+        k: int,
+        metric: RankingMetric | str,
+        min_pair_count: int = 1,
+        scope: Scope = Scope.BASKET,
+    ) -> list[AnnotatedRecommendation]:
+        """Related items for ``item``, best first (ALG-1).
+
+        Args:
+            item: The item asked about; normalised (trimmed, single spaces, lower case) first.
+            k: Largest number of recommendations; 0 gives an empty list.
+            metric: A ranking metric, or its configuration name (``count``, ``confidence``
+                or ``lift``).
+            min_pair_count: Smallest number of shared baskets a candidate needs.
+            scope: What counts as one basket.
+
+        Returns:
+            Up to ``k`` recommendations, annotated if a validation of the current data exists.
+
+        Raises:
+            RecordNotFoundError: If the item is not in the data.
+            InvalidInputError: If ``k`` is negative or the metric name is unknown.
+        """
+        ranking = metric if isinstance(metric, RankingMetric) else metric_by_name(metric)
+        snapshot = self._snapshot(scope)
+        name = normalise_item_name(item)
+        rows = recommend(snapshot.graph, name, k, ranking, min_pair_count)
+        validation = self._current_validation(scope, snapshot.version)
+        return [
+            AnnotatedRecommendation(
+                row, None if validation is None else validation.deviation(name, row.item)
+            )
+            for row in rows
+        ]
+
+    def top_pairs(self, k: int, min_weight: int = 1, scope: Scope = Scope.BASKET) -> list[Edge]:
+        """The ``k`` pairs sharing the most baskets, at least ``min_weight`` (ALG-2)."""
+        return top_pairs(self._snapshot(scope).graph, k, min_weight)
+
+    def hub_items(self, k: int, scope: Scope = Scope.BASKET) -> list[HubItem]:
+        """The ``k`` items with the largest weighted degree (ALG-3)."""
+        return hub_items(self._snapshot(scope).graph, k)
+
+    def related_within(
+        self, item: str, max_hops: int, min_weight: int = 1, scope: Scope = Scope.BASKET
+    ) -> dict[str, int]:
+        """Items within ``max_hops`` steps of ``item`` over edges of ``min_weight`` (ALG-4).
+
+        Returns:
+            Each reachable item mapped to its distance in hops, the item itself at 0.
+
+        Raises:
+            RecordNotFoundError: If the item is not in the data.
+            InvalidInputError: If ``max_hops`` is negative.
+        """
+        graph = self._snapshot(scope).graph
+        return graph.breadth_first(normalise_item_name(item), max_hops, min_weight)
+
+    def frequent_triples(
+        self, k: int, min_count: int, scope: Scope = Scope.BASKET
+    ) -> list[ItemTriple]:
+        """The ``k`` most common three-item combinations, each in ``min_count`` baskets (ALG-5)."""
+        snapshot = self._snapshot(scope)
+        return frequent_triples(snapshot.graph, snapshot.baskets, k, min_count)
+
+    def validate_associations(
+        self,
+        shuffles: int = DEFAULT_REPETITIONS,
+        seed: int = DEFAULT_SEED,
+        scope: Scope = Scope.BASKET,
+        min_pair_count: int = DEFAULT_INDICATOR_MIN_COUNT,
+    ) -> ValidationResult:
+        """Run the permutation null model of docs/04 §7 on the stored data.
+
+        Every stored line is expanded back into ``quantity`` raw rows, keyed by basket or by
+        member, so the shuffle preserves the raw row counts of the source data. The result is
+        kept and used to annotate later recommendations until the data change.
+
+        Raises:
+            InvalidInputError: If a setting is out of range.
+        """
+        version = self._store.data_version()
+        key_of = _ROW_KEYS[scope]
+        rows: list[RawRow] = [
+            (key_of(line), line.item_name)
+            for line in self._store.iter_basket_lines()
+            for _ in range(line.quantity)
+        ]
+        validator = AssociationValidator(shuffles, seed, min_pair_count)
+        result = validator.validate(rows)
+        self._validations[scope] = (version, result)
+        return result
+
+    def _snapshot(self, scope: Scope) -> _Snapshot:
+        """Return the scope's snapshot, replacing it with a new one if the data changed."""
+        version = self._store.data_version()
+        snapshot = self._snapshots.get(scope)
+        if snapshot is None or snapshot.version != version:
+            baskets = tuple(_GROUPS[scope](self._store))
+            snapshot = _Snapshot(version, CooccurrenceGraph.from_baskets(baskets), baskets)
+            self._snapshots[scope] = snapshot
+        return snapshot
+
+    def _current_validation(self, scope: Scope, version: DataVersion) -> ValidationResult | None:
+        """The scope's validation result if it was computed on data at ``version``."""
+        stored = self._validations.get(scope)
+        if stored is None or stored[0] != version:
+            return None
+        return stored[1]
