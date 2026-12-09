@@ -128,7 +128,9 @@ class VisualisationService:
         months = [date.fromisoformat(f"{month}-01") for month in frame["month"]]
         baskets = _whole(frame["baskets"])
         axes.plot(
-            months,
+            # As an array of datetime64: matplotlib draws it on the same date axis as the
+            # dates, and its type stubs accept arrays as data but not lists of dates.
+            pd.DatetimeIndex(months).to_numpy(),
             baskets,
             color=DATA_COLOUR,
             linewidth=LINE_WIDTH,

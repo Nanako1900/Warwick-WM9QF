@@ -15,6 +15,7 @@ import pytest
 from tests.support.console import ROW_LIMIT, TIMEOUT_SECS, assert_refused, items_table, snapshot
 
 from basket_analytics.exceptions import QueryError
+from basket_analytics.models import ConsoleResult
 from basket_analytics.storage.console import SqlConsole
 from basket_analytics.storage.database import MAX_VALUE_BYTES, DatabaseManager
 
@@ -266,9 +267,23 @@ def test_values_up_to_the_limit_are_allowed(console: SqlConsole):
     assert result.rows == ((MAX_VALUE_BYTES,),)
 
 
-def test_printf_beyond_the_limit_gives_null_without_allocating(console: SqlConsole):
-    # SQLite's printf() reports an oversized result as NULL rather than as an error.
-    assert console.execute("SELECT printf('%.*c', 100000000, 'x')").rows == ((None,),)
+def test_printf_beyond_the_limit_gives_null_or_the_size_limit_error(console: SqlConsole):
+    # printf() stops building its text at the size limit; what it reports then depends on the
+    # SQLite version: 3.50.4 returns NULL, 3.53.4 fails with "string or blob too big". Either
+    # way no value larger than the limit comes back.
+    outcome: ConsoleResult | QueryError
+    try:
+        outcome = console.execute("SELECT printf('%.*c', 100000000, 'x')")
+    except QueryError as error:
+        outcome = error
+
+    if isinstance(outcome, QueryError):
+        assert str(outcome) == (
+            f"The query needs a value larger than the limit of {MAX_VALUE_BYTES:,} bytes "
+            "(SQLite: string or blob too big)."
+        )
+    else:
+        assert outcome.rows == ((None,),)
 
 
 def test_the_size_limit_is_set_on_the_restricted_connection(loaded_db: DatabaseManager):

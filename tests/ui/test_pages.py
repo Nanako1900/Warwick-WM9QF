@@ -9,6 +9,7 @@ Expected values come from tests/fixtures/README.md.
 
 import sqlite3
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -272,7 +273,8 @@ def test_ui_02_a_refused_statement_shows_why_and_changes_nothing(
     assert not app.exception
     [error] = texts(app.error)
     assert error.startswith("The statement was rejected: only queries that read data")
-    with sqlite3.connect(config.paths.database) as connection:
+    # closing(): a connection's own context manager ends the transaction but leaves it open.
+    with closing(sqlite3.connect(config.paths.database)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM items").fetchone() == (5,)
         assert connection.execute("SELECT COUNT(*) FROM basket_items").fetchone() == (11,)
     assert "result=failure" in log_text(config)

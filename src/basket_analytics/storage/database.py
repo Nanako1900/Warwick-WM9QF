@@ -81,7 +81,8 @@ Measured on the real data (2026-12-09): the largest value any named query return
 in ``sqlite_master``), and even ``group_concat`` over all 38,006 basket lines gives 435,270
 bytes. SQLite's default is 1,000,000,000. One huge value, such as ``zeroblob(1000000000)``, is
 a single step for the time limit and would be allocated in full; above this limit SQLite fails
-with "string or blob too big" instead (``printf`` returns NULL instead of failing).
+with "string or blob too big" instead. ``printf`` stops at the limit too, but what it reports
+depends on the SQLite version: 3.50.4 returns NULL, 3.53.4 fails like the other functions.
 """
 
 PROGRESS_CHECK_INSTRUCTIONS = 1_000
