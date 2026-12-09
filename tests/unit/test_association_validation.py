@@ -312,12 +312,13 @@ def test_result_shape():
 def test_fixed_seed_gives_identical_results():
     rows = planted_rows()
 
-    first = AssociationValidator(repetitions=5, seed=2026).validate(rows)
-    second = AssociationValidator(repetitions=5, seed=2026).validate(rows)
-    other = AssociationValidator(repetitions=5, seed=2027).validate(rows)
+    first = AssociationValidator(repetitions=5, seed=2026, min_pair_count=5).validate(rows)
+    second = AssociationValidator(repetitions=5, seed=2026, min_pair_count=5).validate(rows)
+    other = AssociationValidator(repetitions=5, seed=2027, min_pair_count=5).validate(rows)
 
     assert first == second
     assert first.shuffled != other.shuffled
+    assert first.pair_deviations != other.pair_deviations
 
 
 def test_planted_association_is_far_outside_chance():

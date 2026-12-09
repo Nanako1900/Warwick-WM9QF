@@ -266,7 +266,7 @@ def test_member_level_graph(member_rows: list[RawRow]):
 
 @pytest.fixture(scope="module")
 def basket_validation(basket_rows: list[RawRow]) -> ValidationResult:
-    validator = AssociationValidator(repetitions=20, seed=NULL_MODEL_SEED, comparator_repetitions=3)
+    validator = AssociationValidator(repetitions=50, seed=NULL_MODEL_SEED, comparator_repetitions=3)
     return validator.validate(basket_rows)
 
 
@@ -290,9 +290,10 @@ def test_lift_indicators_lie_inside_the_shuffle_distribution(basket_validation: 
     strict=True,
     reason=(
         "docs/05 §3.3 (T-STAT-05) expects all three indicators between the 2.5th and 97.5th "
-        "percentiles. Measured: 204 pairs with count >= 30 against 205-234 in 200 shuffles "
-        "(percentile 0), so the pair count lies just below the shuffle range, as docs/04 §7.2 "
-        "itself reports (204 against 208-223)."
+        "percentiles. Measured with this validator (seed 20261209, R = 200): 204 pairs with "
+        "count >= 30 against 205-234 in the shuffles, percentile 0.0; the pair count lies just "
+        "below the shuffle range, as docs/04 §7.2 itself reports (204 against 208-223). The "
+        "two lift indicators are inside the band (percentiles 25.0 and 87.5)."
     ),
 )
 def test_all_three_indicators_inside_the_band_as_documented(basket_validation: ValidationResult):
