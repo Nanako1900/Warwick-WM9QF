@@ -1,9 +1,10 @@
 """``InMemoryBasketStore``: a BasketStore built from plain Python collections (FR-1.5).
 
-A test double, deliberately kept out of ``src/``. It answers the named queries that
-``BasketAnalytics`` uses with straightforward Python instead of SQL, so the analytics tests
-can run against two independent implementations (T-STORE-01). It implements the ordering
-and tie-breaking rules of docs/03 §5 itself; it does not share code with the SQL.
+A test double, deliberately kept out of ``src/``. It answers every named query except Q11
+(priority C, not used by ``BasketAnalytics``) with straightforward Python instead of SQL, so
+the analytics tests can run against two independent implementations (T-STORE-01). It
+implements the ordering and tie-breaking rules of docs/03 §5 itself; it does not share code
+with the SQL.
 
 Identifiers are assigned the way ``BasketWriter.replace_all`` assigns them (items by name,
 baskets by date then member), so pairs ordered by item identifier are also ordered by name.
@@ -39,6 +40,7 @@ COLUMNS: dict[str, tuple[str, ...]] = {
     "Q10": ("member_id", "repeated_items"),
     "Q12": ("member_id", "baskets", "units", "distinct_items", "first_date", "last_date"),
     "Q13": ("item_a", "item_b", "item_c", "baskets_together"),
+    "Q14": ("item_a", "item_b", "members_together"),
 }
 """Column names of every query the double answers, written out independently of the SQL."""
 
@@ -78,11 +80,14 @@ class InMemoryBasketStore:
             "Q05": lambda _: self._monthly_rows(),
             "Q06": lambda _: self._daily_rows(),
             "Q07": lambda _: self._size_rows(),
-            "Q08": lambda p: _limited(self._combination_rows(2, 1), p["n"]),
+            "Q08": lambda p: _limited(self._combination_rows(self._basket_sets(), 2, 1), p["n"]),
             "Q09": self._also_bought,
             "Q10": lambda p: _limited(self._repeat_rows(), p["n"]),
             "Q12": lambda _: self._member_feature_rows(),
-            "Q13": lambda p: _limited(self._combination_rows(3, p["min_count"]), p["n"]),
+            "Q13": lambda p: _limited(
+                self._combination_rows(self._basket_sets(), 3, p["min_count"]), p["n"]
+            ),
+            "Q14": lambda p: _limited(self._combination_rows(self._member_sets(), 2, 1), p["n"]),
         }
 
     @staticmethod
@@ -121,10 +126,14 @@ class InMemoryBasketStore:
     def run_named(self, query_id: str, params: Params | None = None) -> QueryResult:
         """Answer a named query with the same columns, rows and order as the SQL version.
 
-        Parameters are checked by the production ``NamedQuery.bind``; queries that
-        ``BasketAnalytics`` does not use (Q11, Q14) are not implemented.
+        Parameters are checked by the production ``NamedQuery.bind``.
+
+        Raises:
+            NotImplementedError: For Q11 (priority C), which ``BasketAnalytics`` does not use.
         """
         bound = QueryLibrary().get(query_id).bind(params)
+        if query_id not in self._queries:
+            raise NotImplementedError(f"InMemoryBasketStore does not implement {query_id}.")
         rows = self._queries[query_id](bound)
         return QueryResult(COLUMNS[query_id], tuple(rows))
 
@@ -190,11 +199,21 @@ class InMemoryBasketStore:
         sizes = Counter(len(lines) for lines in self._by_basket().values())
         return [(size, sizes[size]) for size in sorted(sizes)]
 
-    def _combination_rows(self, size: int, min_count: SqlValue) -> list[Row]:
+    def _basket_sets(self) -> list[frozenset[str]]:
+        return [basket.items for basket in self.iter_baskets()]
+
+    def _member_sets(self) -> list[frozenset[str]]:
+        return [member.items for member in self.iter_member_items()]
+
+    @staticmethod
+    def _combination_rows(
+        item_sets: list[frozenset[str]], size: int, min_count: SqlValue
+    ) -> list[Row]:
+        """Count every ``size``-item combination over the sets (baskets or members)."""
         assert isinstance(min_count, int)
         counts: Counter[tuple[str, ...]] = Counter()
-        for lines in self._by_basket().values():
-            counts.update(combinations(sorted(line.item for line in lines), size))
+        for items in item_sets:
+            counts.update(combinations(sorted(items), size))
         kept = [combo for combo, count in counts.items() if count >= min_count]
         kept.sort(key=lambda combo: (-counts[combo], combo))
         return [(*combo, counts[combo]) for combo in kept]

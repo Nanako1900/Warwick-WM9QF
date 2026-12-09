@@ -43,10 +43,15 @@ def make_store(kind: str, tmp_path: Path, cleaned: pd.DataFrame | None) -> Baske
 
 
 @pytest.fixture(params=STORES)
-def analytics(
+def store(
     request: pytest.FixtureRequest, tmp_path: Path, tiny_cleaned: pd.DataFrame
-) -> BasketAnalytics:
-    return BasketAnalytics(make_store(request.param, tmp_path, tiny_cleaned))
+) -> BasketStore:
+    return make_store(request.param, tmp_path, tiny_cleaned)
+
+
+@pytest.fixture
+def analytics(store: BasketStore) -> BasketAnalytics:
+    return BasketAnalytics(store)
 
 
 @pytest.fixture(params=STORES)
@@ -79,6 +84,25 @@ def test_store_01_repository_is_a_basket_store(tmp_db: DatabaseManager):
     store: BasketStore = BasketRepository(tmp_db)  # checked structurally by pyright too
 
     assert isinstance(store, BasketStore)
+
+
+def test_store_01_both_stores_yield_the_same_baskets_and_member_item_sets(store: BasketStore):
+    assert [(basket.basket_key, basket.items) for basket in store.iter_baskets()] == [
+        ("1_2015-01-05", frozenset({"bread", "butter", "milk"})),
+        ("2_2015-01-05", frozenset({"bread", "butter", "jam", "milk"})),
+        ("1_2015-01-12", frozenset({"bread", "eggs", "milk"})),
+        ("3_2015-07-21", frozenset({"eggs"})),
+    ]
+    assert list(store.iter_member_items()) == [
+        MemberItems(1, frozenset({"bread", "butter", "eggs", "milk"})),
+        MemberItems(2, frozenset({"bread", "butter", "jam", "milk"})),
+        MemberItems(3, frozenset({"eggs"})),
+    ]
+
+
+def test_in_memory_store_reports_the_query_it_does_not_implement():
+    with pytest.raises(NotImplementedError, match="does not implement Q11"):
+        InMemoryBasketStore([]).run_named("Q11", {"n": 3})
 
 
 # ---------------------------------------------------------------------------- T-AN-01 .. 07
@@ -179,6 +203,26 @@ def test_also_bought_unknown_item_is_empty(analytics: BasketAnalytics):
     assert analytics.also_bought("caviar", metric="lift", min_count=1).empty
 
 
+def test_member_level_pairs(analytics: BasketAnalytics):
+    frame = analytics.member_pairs()
+
+    assert list(frame.columns) == ["item_a", "item_b", "members_together"]
+    # Members 1 and 2 share bread, butter and milk; basket-level (bread, butter) is also 2,
+    # but member-level (butter, eggs) exists only because member 1 bought them on two days.
+    assert rows(frame) == [
+        ("bread", "butter", 2),
+        ("bread", "milk", 2),
+        ("butter", "milk", 2),
+        ("bread", "eggs", 1),
+        ("bread", "jam", 1),
+        ("butter", "eggs", 1),
+        ("butter", "jam", 1),
+        ("eggs", "milk", 1),
+        ("jam", "milk", 1),
+    ]
+    assert rows(analytics.member_pairs(2)) == [("bread", "butter", 2), ("bread", "milk", 2)]
+
+
 def test_top_triples(analytics: BasketAnalytics):
     assert rows(analytics.top_triples()) == [
         ("bread", "butter", "milk", 2),
@@ -209,6 +253,7 @@ def test_an_08_every_analysis_on_an_empty_store_returns_an_empty_table(
         empty_analytics.also_bought("milk", metric="lift", min_count=1),
         empty_analytics.repeat_purchasers(),
         empty_analytics.top_triples(),
+        empty_analytics.member_pairs(),
         empty_analytics.basket_transactions(),
     ]
     for table in tables:

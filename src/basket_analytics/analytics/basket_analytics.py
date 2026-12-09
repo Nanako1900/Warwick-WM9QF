@@ -1,7 +1,8 @@
 """Basket statistics for the dashboard, the charts and the exports (docs/02 §3).
 
-Covers FR-4.1 to FR-4.7, FR-4.10 and FR-4.14 through the named queries of docs/03 §5, and
-the two AI-ready tables of FR-4.12 (docs/03 §8). Each statistic is one named query run
+Covers FR-4.1 to FR-4.7, FR-4.10, FR-4.14 and FR-4.15 through the named queries of
+docs/03 §5, and the two AI-ready tables of FR-4.12 (docs/03 §8). Each statistic is one named
+query run
 through the :class:`~basket_analytics.storage.store.BasketStore` protocol: this class checks
 the arguments, passes them on and turns the rows into data frames whose columns are the
 query's columns. It never touches SQLite, so the same tests run against the SQLite repository
@@ -40,6 +41,7 @@ _ALSO_BOUGHT = "Q09"
 _REPEATS = "Q10"
 _MEMBER_FEATURES = "Q12"
 _TRIPLES = "Q13"
+_MEMBER_PAIRS = "Q14"
 
 
 class BasketAnalytics:
@@ -145,6 +147,14 @@ class BasketAnalytics:
             InvalidInputError: If ``n`` or ``min_count`` is less than 1.
         """
         return self._table(_TRIPLES, {"min_count": _min_count(min_count), "n": _limit(n)})
+
+    def member_pairs(self, n: int | None = None) -> pd.DataFrame:
+        """Return the ``n`` item pairs bought by the most members, in any basket (Q14).
+
+        The member-level counterpart of :meth:`top_pairs` (FR-4.15): columns item_a,
+        item_b, members_together.
+        """
+        return self._table(_MEMBER_PAIRS, {"n": _limit(n)})
 
     def basket_transactions(self) -> pd.DataFrame:
         """Return the AI-ready transaction list: one row per basket (FR-4.12, docs/03 §8).

@@ -175,6 +175,11 @@ def test_q14_member_level_pairs(repository: BasketRepository):
     assert pairs[0] == ("other vegetables", "whole milk", 746)
 
 
+def test_member_level_pairs_through_analytics(analytics: BasketAnalytics):
+    assert len(analytics.member_pairs()) == 9_824
+    assert rows(analytics.member_pairs(1)) == [("other vegetables", "whole milk", 746)]
+
+
 def test_sausage_recommendations(analytics: BasketAnalytics):
     items = analytics.top_items().set_index("item")
     by_count = analytics.also_bought("sausage", metric="count", min_count=1, n=5)
