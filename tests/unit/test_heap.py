@@ -1,14 +1,24 @@
-"""Tests for BoundedMinHeap and top_k (T-HEAP-01 to 04) and the top-k graph algorithms
-ALG-2 top pairs, ALG-3 hub items (T-ALG-05) and ALG-5 three-item combinations (T-TRI-01).
+"""Tests for BoundedMinHeap and top_k (T-HEAP-01 to 04), the top-k graph algorithms
+ALG-2 top pairs, ALG-3 hub items (T-ALG-05) and ALG-5 three-item combinations (T-TRI-01), and
+the benchmark functions that compare the heap with sorting (T-BENCH-01).
 
 The graph is the hand-worked example of tests/unit/test_graph.py: bread-milk 3, eggs-milk 3,
 jam-milk 2, bread-eggs 1, eggs-jam 1; weighted degrees milk 8, eggs 5, bread 4, jam 3.
 """
 
 import random
+import tracemalloc
+from dataclasses import fields
 
 import pytest
 
+from basket_analytics.algorithms.benchmark import (
+    GraphBuildTiming,
+    TopKTiming,
+    synthetic_baskets,
+    time_graph_build,
+    time_top_k,
+)
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
 from basket_analytics.algorithms.heap import BoundedMinHeap, RankKey, top_k
 from basket_analytics.algorithms.recommend import (
@@ -47,9 +57,11 @@ def assert_heap_property(heap: BoundedMinHeap[Scored]) -> None:
     """Every parent is no better than its children (the root is the worst entry kept)."""
     slots = [key for key, _ in heap._slots]  # reading the private array to check the invariant
     for child in range(1, len(slots)):
-        parent = slots[(child - 1) // 2]
-        child_key = slots[child]
-        assert parent[0] < child_key[0] or (parent[0] == child_key[0] and parent[1] >= child_key[1])
+        parent_score, parent_name = slots[(child - 1) // 2]
+        child_score, child_name = slots[child]
+        assert parent_score < child_score or (
+            parent_score == child_score and str(parent_name) >= str(child_name)
+        )
 
 
 @pytest.fixture
@@ -253,3 +265,73 @@ def test_frequent_triples_ranking_and_threshold():
 def test_negative_k_is_rejected_by_every_algorithm(graph: CooccurrenceGraph, call):
     with pytest.raises(InvalidInputError):
         call(graph)
+
+
+# --------------------------------------------------------------------------- T-BENCH-01
+
+
+def test_synthetic_baskets_follow_the_size_distribution():
+    baskets = synthetic_baskets({1: 2, 3: 1}, ["a", "b", "c", "d"], 2, random.Random(1))  # noqa: S311
+
+    assert len(baskets) == 6
+    assert sorted(len(basket) for basket in baskets) == [1, 1, 1, 1, 3, 3]
+    assert all(len(set(basket)) == len(basket) <= 4 for basket in baskets)
+    assert {item for basket in baskets for item in basket} <= {"a", "b", "c", "d"}
+
+
+def test_graph_build_timing_rows():
+    rows = time_graph_build({1: 2, 3: 1}, ["a", "b", "c", "d"], scales=(1, 2), repeats=1)
+
+    assert [field.name for field in fields(GraphBuildTiming)] == [
+        "scale",
+        "baskets",
+        "weight_updates",
+        "seconds",
+    ]
+    # At 1x: 2 one-item baskets add no pair and the 3-item basket adds C(3, 2) = 3.
+    assert [(row.scale, row.baskets, row.weight_updates) for row in rows] == [(1, 3, 3), (2, 6, 6)]
+    assert all(row.seconds >= 0 for row in rows)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: time_graph_build({5: 1}, ["a", "b"], scales=(1,), repeats=1),
+        lambda: time_graph_build({0: 1}, ["a", "b"], scales=(1,), repeats=1),
+        lambda: time_graph_build({1: -1}, ["a", "b"], scales=(1,), repeats=1),
+        lambda: time_graph_build({1: 1}, ["a", "b"], scales=(0,), repeats=1),
+        lambda: time_graph_build({1: 1}, ["a", "b"], scales=(1,), repeats=0),
+        lambda: time_top_k((10,), k=-1, repeats=1),
+        lambda: time_top_k((0,), k=1, repeats=1),
+        lambda: time_top_k((10,), k=1, repeats=0),
+    ],
+)
+def test_benchmark_rejects_impossible_settings(call):
+    with pytest.raises(InvalidInputError):
+        call()
+
+
+def test_top_k_timing_rows():
+    rows = time_top_k((100, 1_000), k=10, repeats=1)
+
+    assert [field.name for field in fields(TopKTiming)] == [
+        "candidates",
+        "k",
+        "heap_seconds",
+        "sort_seconds",
+        "heap_peak_bytes",
+        "sort_peak_bytes",
+    ]
+    assert [(row.candidates, row.k) for row in rows] == [(100, 10), (1_000, 10)]
+    assert all(row.heap_seconds >= 0 and row.sort_seconds >= 0 for row in rows)
+    # Sorting copies all n candidates and builds n sort keys; the heap holds only k of them.
+    assert rows[1].sort_peak_bytes > rows[1].heap_peak_bytes > 0
+
+
+def test_top_k_timing_leaves_an_existing_memory_trace_running():
+    tracemalloc.start()
+    try:
+        time_top_k((100,), k=5, repeats=1)
+        assert tracemalloc.is_tracing()
+    finally:
+        tracemalloc.stop()
