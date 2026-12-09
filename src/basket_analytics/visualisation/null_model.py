@@ -7,8 +7,12 @@ Four panels share one figure, stacked so that each has the full print width:
   or "outside the chance range" (the 2.5 to 97.5 percentile band);
 - one for the family-wise check of docs/04 §7.2a on the pairs sharing at least the threshold
   number of baskets: the histogram of the largest pair z-score in each shuffle, the
-  family-wise critical value (dashed) and the largest z-score in the real data, with that
-  pair's significance state.
+  family-wise critical value (dashed) and the largest z-score in the real data. Its note names
+  that pair and gives its family-wise adjusted p-value with the wording of
+  :class:`~basket_analytics.algorithms.familywise.AdjustedPVerdict`, because a pass/fail
+  against the critical value flips with the number of shuffles for a pair close to it.
+
+Each panel's note sits in a column to the right of the panel, so it never covers the data.
 
 A z-score or a critical value can be infinite (docs/04 §7.2a) and cannot be placed on an axis;
 such values are left out of the histogram and named in the panel's note instead.
@@ -20,6 +24,7 @@ such values are left out of the histogram and named in the panel's note instead.
 # pyright: reportUnknownMemberType=false
 
 import math
+import textwrap
 from collections.abc import Mapping, Sequence
 
 from matplotlib.axes import Axes
@@ -28,7 +33,12 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
-from basket_analytics.algorithms.validation_results import IndicatorComparison, ValidationResult
+from basket_analytics.algorithms.familywise import AdjustedPVerdict
+from basket_analytics.algorithms.validation_results import (
+    IndicatorComparison,
+    PairDeviation,
+    ValidationResult,
+)
 from basket_analytics.visualisation.style import (
     LINE_WIDTH,
     NOTE_SIZE,
@@ -38,6 +48,7 @@ from basket_analytics.visualisation.style import (
     THRESHOLD_COLOUR,
     TICK_SIZE,
     TITLE_SIZE,
+    VALUE_HEADROOM,
     new_figure,
     show_message,
     style_axes,
@@ -48,13 +59,9 @@ SHUFFLED_LABEL = "Shuffles"
 THRESHOLD_LABEL = "Critical value"
 SHUFFLES_AXIS = "Shuffles"
 NULL_MODEL_HEIGHT_CM = 15.0
-"""Printed height of CH-7: four panels stacked at the 8 cm print width, so that each panel's
-note has room beside the marked values."""
+"""Printed height of CH-7: four panels stacked at the 8 cm print width, each with its note."""
 
-NOTE_HEADROOM = 2.5
-"""The count axis reaches this multiple of the tallest bar, leaving room for the note."""
-
-X_TICKS = 6
+X_TICKS = 5
 """Largest number of ticks on a panel's value axis, so that tick labels never collide."""
 
 Y_TICKS = 3
@@ -65,6 +72,15 @@ HISTOGRAM_EDGE_WIDTH = 0.5
 
 NOTE_SPACING = 0.2
 """Space between the lines of a panel's note, in font sizes."""
+
+NOTE_WIDTH = 25
+"""Longest line of a note, in characters; longer lines are wrapped."""
+
+NOTE_ANCHOR = (1.03, 1.0)
+"""Top-left corner of a note, in panel coordinates: just right of the panel's top edge."""
+
+P_VALUE_DIGITS = 3
+"""Significant digits of an adjusted p-value; with R shuffles it is a multiple of 1 / (R + 1)."""
 
 _INDICATOR_TEXT: Mapping[str, tuple[str, str]] = {
     "pairs": ("Frequent pairs", "Number of pairs"),
@@ -81,8 +97,8 @@ def draw_observed_vs_shuffled(result: ValidationResult) -> Figure:
     """
     figure = new_figure(NULL_MODEL_HEIGHT_CM)
     figure.suptitle(
-        f"Real data against {result.repetitions:,} shuffles (seed {result.seed})\n"
-        f"Frequent pairs: bought together in ≥ {result.min_pair_count} baskets",
+        f"Real data vs {result.repetitions:,} shuffles, seed {result.seed}\n"
+        f"Frequent pairs: in ≥ {result.min_pair_count} baskets together",
         fontsize=TITLE_SIZE,
         color=TEXT_COLOUR,
     )
@@ -115,8 +131,11 @@ def _indicator_panel(axes: Axes, comparison: IndicatorComparison) -> None:
     verdict = "Within" if comparison.within_chance else "Outside"
     _note(
         axes,
-        f"Real {format_value(comparison.observed)}, percentile {comparison.percentile:g}\n"
-        f"{verdict} chance range",
+        [
+            f"Real {format_value(comparison.observed)}",
+            f"Percentile {comparison.percentile:g}",
+            f"{verdict} chance range",
+        ],
     )
 
 
@@ -124,24 +143,37 @@ def _family_panel(axes: Axes, result: ValidationResult) -> None:
     """Largest z-score per shuffle in the frequent-pair family, against the real data."""
     family = result.frequent_pairs
     _style_panel(axes, "Strongest pair", "Largest z-score")
-    real = [d.z_score for d in result.pair_deviations if d.frequent_state is not None]
-    largest = max(real) if real else None
-    critical = f"critical value {format_value(family.upper)}"
-    if largest is None:
-        lines = [f"No real pair, {critical}"]
-    else:
-        state = str(family.state(largest)).capitalize()
-        lines = [f"Real {format_value(largest)}, {critical}", state]
-    hidden = sum(not math.isfinite(value) for value in family.maxima)
-    if hidden:
-        lines.append(f"{hidden} shuffle{'' if hidden == 1 else 's'} at ±∞")
+    strongest = result.strongest_pair()
+    lines = _family_note(result, strongest)
     if not _histogram(axes, family.maxima):
         show_message(axes, "\n".join(lines))
         return
-    if largest is not None:
-        _mark_real(axes, largest)
+    if strongest is not None:
+        _mark_real(axes, strongest.z_score)
     _mark_threshold(axes, family.upper)
-    _note(axes, "\n".join(lines))
+    _note(axes, lines)
+
+
+def _family_note(result: ValidationResult, strongest: PairDeviation | None) -> list[str]:
+    """The strongest pair, its z-score, the critical value, its adjusted p-value and verdict."""
+    family = result.frequent_pairs
+    critical = f"Critical value {format_value(family.upper)}"
+    p_values = None if strongest is None else strongest.frequent_adjusted_p
+    if strongest is None or p_values is None:
+        lines = ["No real pair in this family", critical]
+    else:
+        p_value = p_values.positive
+        lines = [
+            f"{strongest.first} and {strongest.second}",
+            f"z = {format_value(strongest.z_score)}",
+            critical,
+            f"Family-wise p = {p_value:.{P_VALUE_DIGITS}g}",
+            AdjustedPVerdict.of(p_value).value.capitalize(),
+        ]
+    hidden = sum(not math.isfinite(value) for value in family.maxima)
+    if hidden:
+        lines.append(f"{hidden} shuffle{'' if hidden == 1 else 's'} at ±∞")
+    return lines
 
 
 def _style_panel(axes: Axes, title: str, x_label: str) -> None:
@@ -164,7 +196,7 @@ def _histogram(axes: Axes, values: Sequence[float]) -> bool:
         label=SHUFFLED_LABEL,
     )
     tallest = float(max(counts))
-    axes.set_ylim(0, tallest * NOTE_HEADROOM)
+    axes.set_ylim(0, tallest * VALUE_HEADROOM)
     return True
 
 
@@ -186,18 +218,20 @@ def _mark_threshold(axes: Axes, value: float) -> None:
         )
 
 
-def _note(axes: Axes, text: str) -> None:
-    """Write ``text`` where it covers the fewest bars and lines.
+def _note(axes: Axes, lines: Sequence[str]) -> None:
+    """Write ``lines`` in a column to the right of the panel, wrapped to :data:`NOTE_WIDTH`.
 
-    A legend without symbols is used for this because matplotlib places a legend with
-    ``loc="best"`` where it overlaps the least of what is drawn.
+    A legend without symbols is used because the layout engine makes room for a legend outside
+    the panel, but not for free text.
     """
-    lines = text.split("\n")
-    blanks = [Line2D([], [], linestyle="none") for _ in lines]
-    note = axes.legend(
+    wrapped = [part for line in lines for part in textwrap.wrap(line, NOTE_WIDTH)]
+    blanks = [Line2D([], [], linestyle="none") for _ in wrapped]
+    axes.legend(
         blanks,
-        lines,
-        loc="best",
+        wrapped,
+        loc="upper left",
+        bbox_to_anchor=NOTE_ANCHOR,
+        borderaxespad=0,
         handlelength=0,
         handletextpad=0,
         labelspacing=NOTE_SPACING,
@@ -205,7 +239,6 @@ def _note(axes: Axes, text: str) -> None:
         fontsize=NOTE_SIZE,
         labelcolor=TEXT_COLOUR,
     )
-    note.set_in_layout(False)
 
 
 def _add_legend(figure: Figure) -> None:

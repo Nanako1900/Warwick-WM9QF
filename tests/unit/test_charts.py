@@ -21,7 +21,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.text import Text
 
-from basket_analytics.algorithms.familywise import SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPVerdict
 from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
@@ -142,23 +142,16 @@ def test_vis_01_every_chart_works_on_empty_data(
 
 
 @pytest.mark.parametrize("chart", list(CHARTS))
-def test_wording_describes_purchasing_not_sales(
+def test_every_chart_speaks_of_purchases_and_has_its_print_width(
     chart: str, service: VisualisationService, validation: ValidationResult
 ):
-    words = " ".join(texts_of(CHARTS[chart](service, validation))).lower()
+    figure = CHARTS[chart](service, validation)
+    words = " ".join(texts_of(figure)).lower()
 
     assert not any(word in words for word in FORBIDDEN_WORDS)
-
-
-@pytest.mark.parametrize("chart", list(CHARTS))
-def test_every_chart_has_its_print_width(
-    chart: str, service: VisualisationService, validation: ValidationResult
-):
-    width, _ = CHARTS[chart](service, validation).get_size_inches()
-
     # CH-5 is printed wider so that 29 item names leave room for the circle (network.py).
     expected = network.NETWORK_WIDTH_CM if chart == "CH-5" else style.FIGURE_WIDTH_CM
-    assert width == pytest.approx(expected / style.CM_PER_INCH)
+    assert figure.get_size_inches()[0] == pytest.approx(expected / style.CM_PER_INCH)
 
 
 def test_ch5_names_fit_inside_the_plot(service: VisualisationService):
@@ -289,17 +282,21 @@ def test_ch7_marks_the_real_value_of_each_global_indicator(
     assert str(validation.repetitions) in figure.get_suptitle()
 
 
-@pytest.mark.parametrize("variant", ["as computed", "no real frequent pair", "infinite real z"])
+@pytest.mark.parametrize("variant", ["as computed", "no real frequent pair", "infinite values"])
 def test_ch7_family_panel_marks_the_largest_frequent_z_and_the_threshold(
     service: VisualisationService, validation: ValidationResult, variant: str
 ):
     deviations = validation.pair_deviations  # three frequent pairs (min_pair_count 2)
-    if variant != "as computed":
-        state = None if variant == "no real frequent pair" else SignificanceState.BEYOND_CHANCE
-        deviations = tuple(replace(d, z_score=math.inf, frequent_state=state) for d in deviations)
+    if variant == "no real frequent pair":
+        deviations = tuple(replace(d, frequent_adjusted_p=None) for d in deviations)
+    elif variant == "infinite values":  # neither the z-score nor the critical value is drawn
+        deviations = tuple(replace(d, z_score=math.inf) for d in deviations)
+        family = replace(validation.frequent_pairs, upper=math.inf)
+        validation = replace(validation, frequent_pairs=family)
     validation = replace(validation, pair_deviations=deviations)
-    axes = service.observed_vs_shuffled(validation).axes[-1]
-    frequent = [d.z_score for d in deviations if d.frequent_state is not None]
+    figure = service.observed_vs_shuffled(validation)
+    axes = figure.axes[-1]
+    frequent = [d.z_score for d in deviations if d.frequent_adjusted_p is not None]
 
     expected = [max(frequent)] if frequent and math.isfinite(max(frequent)) else []
     assert observed_lines(axes.get_lines(), null_model.OBSERVED_LABEL) == expected
@@ -309,23 +306,24 @@ def test_ch7_family_panel_marks_the_largest_frequent_z_and_the_threshold(
     )
     finite_maxima = [z for z in validation.frequent_pairs.maxima if math.isfinite(z)]
     assert sum(patch.get_height() for patch in bars(axes)) == len(finite_maxima)
+    strongest = validation.strongest_pair()
+    if variant == "as computed" and strongest and strongest.frequent_adjusted_p:
+        p_value, note = strongest.frequent_adjusted_p.positive, " ".join(texts_of(figure))
+        assert f"{strongest.first} and {strongest.second}" in note
+        assert f"Family-wise p = {p_value:.3g}" in note
+        assert AdjustedPVerdict.of(p_value).value.capitalize() in note
 
 
-def test_ch7_on_a_result_without_any_pair_does_not_raise(
-    service: VisualisationService, empty_validation: ValidationResult, tmp_path: Path
+def test_ch7_without_any_pair_or_without_a_validation_does_not_raise(
+    service: VisualisationService, empty_validation: ValidationResult
 ):
-    figure = service.observed_vs_shuffled(empty_validation)
+    no_pairs = service.observed_vs_shuffled(empty_validation)
+    no_validation = service.observed_vs_shuffled(None)
 
-    assert_labelled(figure)
-    assert any("∞" in text for text in texts_of(figure))  # the infinite extremes are named
-    assert_png(VisualisationService.save(figure, tmp_path / "ch7.png"))
-
-
-def test_ch7_without_a_validation_asks_for_one(service: VisualisationService):
-    figure = service.observed_vs_shuffled(None)
-
-    assert shows_no_data(figure)
-    assert any("validate" in text for text in texts_of(figure))
+    assert_labelled(no_pairs)
+    assert any("∞" in text for text in texts_of(no_pairs))  # the infinite extremes are named
+    assert shows_no_data(no_validation)
+    assert any("validate" in text for text in texts_of(no_validation))
 
 
 # ---------------------------------------------------------------------------- saving

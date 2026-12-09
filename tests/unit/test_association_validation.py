@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import pytest
 
-from basket_analytics.algorithms.familywise import SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPValues, SignificanceState
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.algorithms.significance import (
     benjamini_hochberg,
@@ -276,7 +276,10 @@ def test_z_score_below_a_constant_null_is_minus_infinity():
 )
 def test_pair_within_chance_uses_the_threshold(z: float, within: bool):
     assert Z_THRESHOLD == 2.0
-    deviation = PairDeviation("a", "b", 3, 2.0, 1.0, z, SignificanceState.WITHIN_CHANCE, None)
+    p_values = AdjustedPValues(1.0, 1.0)
+    deviation = PairDeviation(
+        "a", "b", 3, 2.0, 1.0, z, SignificanceState.WITHIN_CHANCE, None, p_values, None
+    )
 
     assert deviation.within_chance is within
 
@@ -303,7 +306,8 @@ def test_result_matches_an_independent_replay_of_the_shuffles():
     rows = rows_of(SEVEN_BASKETS)
     result = AssociationValidator(repetitions=6, seed=99, min_pair_count=1).validate(rows)
     rng = random.Random(99)  # noqa: S311 - replaying the validator's own seeded shuffles
-    graphs = [graph_from_rows(shuffle_items(rows, rng)) for _ in range(6)]
+    canonical = sorted(rows)  # the validator shuffles the rows in (key, item) order
+    graphs = [graph_from_rows(shuffle_items(canonical, rng)) for _ in range(6)]
 
     assert result.shuffled == tuple(global_indicators(graph, 1) for graph in graphs)
     weights = [graph.weight("bread", "milk") for graph in graphs]
@@ -350,6 +354,28 @@ def test_fixed_seed_gives_identical_results():
     assert first == second
     assert first.shuffled != other.shuffled
     assert first.pair_deviations != other.pair_deviations
+
+
+def test_row_order_does_not_change_the_result():
+    rows = planted_rows()
+    reordered = list(reversed(rows))
+    random.Random(5).shuffle(reordered)  # noqa: S311 - any other order of the same rows
+    validator = AssociationValidator(repetitions=5, seed=2026, min_pair_count=5)
+
+    assert reordered != rows
+    assert validator.validate(reordered) == validator.validate(rows)
+
+
+def test_every_pair_carries_its_adjusted_p_values():
+    result = AssociationValidator(repetitions=8, seed=3, min_pair_count=10).validate(planted_rows())
+
+    for d in result.pair_deviations:
+        assert d.adjusted_p == result.all_pairs.adjusted_p(d.z_score)
+        in_family = d.observed >= result.frequent_pairs.min_count
+        expected = result.frequent_pairs.adjusted_p(d.z_score) if in_family else None
+        assert d.frequent_adjusted_p == expected
+    smallest = min(d.adjusted_p.smallest for d in result.pair_deviations)
+    assert result.smallest_adjusted_p(frequent=False) == smallest
 
 
 def test_planted_association_is_far_outside_chance():

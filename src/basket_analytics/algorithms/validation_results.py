@@ -8,7 +8,12 @@ import statistics
 from dataclasses import dataclass
 from functools import cached_property
 
-from basket_analytics.algorithms.familywise import NOMINAL_Z, FamilyThresholds, SignificanceState
+from basket_analytics.algorithms.familywise import (
+    NOMINAL_Z,
+    AdjustedPValues,
+    FamilyThresholds,
+    SignificanceState,
+)
 from basket_analytics.algorithms.significance import HypergeometricComparison
 from basket_analytics.exceptions import RecordNotFoundError
 
@@ -123,6 +128,9 @@ class PairDeviation:
         state: Classification within the family of all pairs that occur.
         frequent_state: Classification within the family of pairs sharing at least the
             threshold number of baskets; ``None`` for a pair below the threshold.
+        adjusted_p: Family-wise adjusted p-values within the family of all pairs.
+        frequent_adjusted_p: Family-wise adjusted p-values within the frequent-pair family;
+            ``None`` for a pair below the threshold.
     """
 
     first: str
@@ -133,6 +141,8 @@ class PairDeviation:
     z_score: float
     state: SignificanceState
     frequent_state: SignificanceState | None
+    adjusted_p: AdjustedPValues
+    frequent_adjusted_p: AdjustedPValues | None
 
     @property
     def within_chance(self) -> bool:
@@ -192,6 +202,41 @@ class ValidationResult:
             raise RecordNotFoundError(f"Items {first!r} and {second!r} never share a basket.")
         return found
 
+    def smallest_adjusted_p(self, frequent: bool = True) -> float | None:
+        """The smallest adjusted p-value of a family, over its pairs and both directions.
+
+        Args:
+            frequent: ``True`` for the pairs at or above ``min_pair_count``, ``False`` for all
+                pairs that occur.
+
+        Returns:
+            The smallest p-value, or ``None`` if no pair of the real data is in the family.
+        """
+        family = self._family(frequent)
+        return min((p_values.smallest for _, p_values in family), default=None)
+
+    def strongest_pair(self, frequent: bool = True) -> PairDeviation | None:
+        """The family's pair with the largest z-score, i.e. the smallest positive p-value.
+
+        Ties go to the alphabetically first pair; ``None`` if the family has no pair.
+        """
+        family = self._family(frequent)
+        return max((deviation for deviation, _ in family), key=_z_of, default=None)
+
+    def _family(self, frequent: bool) -> list[tuple[PairDeviation, AdjustedPValues]]:
+        """The real pairs of one family with their adjusted p-values in it, in pair order."""
+        if not frequent:
+            return [(d, d.adjusted_p) for d in self.pair_deviations]
+        return [
+            (d, d.frequent_adjusted_p)
+            for d in self.pair_deviations
+            if d.frequent_adjusted_p is not None
+        ]
+
     @cached_property
     def _deviation_index(self) -> dict[tuple[str, str], PairDeviation]:
         return {(d.first, d.second): d for d in self.pair_deviations}
+
+
+def _z_of(deviation: PairDeviation) -> float:
+    return deviation.z_score

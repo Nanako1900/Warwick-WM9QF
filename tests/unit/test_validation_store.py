@@ -19,6 +19,7 @@ from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
 from basket_analytics.analytics.validation_store import (
     FORMAT_VERSION,
+    SavedState,
     StoredValidation,
     ValidationStore,
 )
@@ -125,6 +126,8 @@ def test_a_result_for_changed_data_is_stale(
     assert not loaded.is_current(current)
     assert loaded.is_current(stored.data_version)
     assert store.load_current(current) is None
+    assert store.state(current) is SavedState.STALE
+    assert store.state(stored.data_version) is SavedState.CURRENT
 
 
 def test_a_rebuilt_database_makes_the_result_stale(stored: StoredValidation):
@@ -136,6 +139,36 @@ def test_a_rebuilt_database_makes_the_result_stale(stored: StoredValidation):
 def test_nothing_saved_loads_as_none(store: ValidationStore, stored: StoredValidation):
     assert store.load(Scope.BASKET) is None
     assert store.load_current(stored.data_version) is None
+    assert store.state(stored.data_version) is SavedState.MISSING
+
+
+def test_a_file_in_the_older_format_is_stale_not_an_error(
+    store: ValidationStore, stored: StoredValidation
+):
+    # Format 1 had no adjusted p-values: it must ask for a rerun of validate, not crash.
+    path = store.save(stored)
+    document: Any = strict_json(path)
+    document["format"] = 1
+    for deviation in document["result"]["pair_deviations"]:
+        del deviation["adjusted_p"], deviation["frequent_adjusted_p"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    assert store.load(Scope.BASKET) is None
+    assert store.load_current(stored.data_version) is None
+    assert store.state(stored.data_version) is SavedState.STALE
+    assert FORMAT_VERSION == 2
+
+
+def test_adjusted_p_values_round_trip(store: ValidationStore, stored: StoredValidation):
+    store.save(stored)
+    loaded = store.load(Scope.BASKET)
+
+    assert loaded is not None
+    before = stored.result.deviation("bread", "milk")
+    after = loaded.result.deviation("bread", "milk")
+    assert after.adjusted_p == before.adjusted_p
+    assert after.frequent_adjusted_p is None  # 3 baskets < the threshold of 30
+    assert loaded.result.smallest_adjusted_p(False) == stored.result.smallest_adjusted_p(False)
 
 
 def test_each_scope_has_its_own_file(
@@ -234,6 +267,8 @@ def rewrite(
         (("result", "pair_deviations", 0, "state"), "odd", "state"),
         (("result", "pair_deviations", 0, "first"), 7, "first"),
         (("result", "comparator", "tests", 0, "positive"), 1, "positive"),
+        (("result", "pair_deviations", 0, "adjusted_p", "negative"), "low", "negative"),
+        (("result", "pair_deviations", 0, "adjusted_p"), 0.5, "adjusted_p"),
         (("result",), [], "result"),
     ],
 )

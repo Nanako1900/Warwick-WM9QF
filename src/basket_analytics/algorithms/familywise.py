@@ -18,6 +18,12 @@ Percentiles use the nearest-rank method, so a data set without association is ca
 chance with probability about ``(R - rank + 1) / (R + 1)`` per direction: 11/201 = 5.5% for
 R = 200, slightly above the nominal 5%.
 
+A pass/fail state hides how close a pair is to the critical value, and for a pair near it the
+state changes with R and the seed. Each pair therefore also gets a family-wise adjusted
+p-value per direction (Westfall-Young): the share of shuffles whose extreme z-score in the
+family is at least as extreme as the pair's, counted as ``(count + 1) / (R + 1)`` so that it
+is never 0. :class:`AdjustedPVerdict` turns it into one of three wordings.
+
 :class:`ShuffleWeights` stores every shuffle's edge weights compactly (two integer arrays per
 shuffle), which costs O(R * E) memory and O(R * E) time for each family, where E is the number
 of edges of a shuffle.
@@ -29,10 +35,12 @@ from __future__ import annotations
 
 import math
 from array import array
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
+from functools import cached_property
 
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.exceptions import InvalidInputError
@@ -49,6 +57,14 @@ MIN_SD_SHUFFLES = 2
 MIN_LEAVE_ONE_OUT_SHUFFLES = MIN_SD_SHUFFLES + 1
 """Leaving one shuffle out must still leave enough for a standard deviation."""
 
+CLEAR_P_VALUE = 0.01
+"""An adjusted p-value below this is called beyond chance. Chosen by hand, strict on purpose:
+with R shuffles a p-value is only resolved to about ``1 / R``, and a call should not flip when
+R or the seed changes."""
+
+BORDERLINE_P_VALUE = 0.10
+"""An adjusted p-value from :data:`CLEAR_P_VALUE` up to below this is borderline."""
+
 _TYPECODE = "i"
 """C int (32 bits on every supported platform): pair indexes and weights stay far below 2**31."""
 
@@ -64,6 +80,49 @@ class SignificanceState(StrEnum):
 
     BEYOND_CHANCE = "beyond chance"
     """Beyond both the nominal threshold and the family-wise critical value."""
+
+
+class AdjustedPVerdict(StrEnum):
+    """What a family-wise adjusted p-value supports, in words."""
+
+    BEYOND_CHANCE = "beyond chance"
+    """Below :data:`CLEAR_P_VALUE`."""
+
+    BORDERLINE = "borderline: not robust to the number of shuffles"
+    """From :data:`CLEAR_P_VALUE` to below :data:`BORDERLINE_P_VALUE`."""
+
+    WITHIN_CHANCE = "within chance"
+    """:data:`BORDERLINE_P_VALUE` or more."""
+
+    @classmethod
+    def of(cls, p_value: float) -> AdjustedPVerdict:
+        """The verdict for an adjusted p-value."""
+        if p_value < CLEAR_P_VALUE:
+            return cls.BEYOND_CHANCE
+        if p_value < BORDERLINE_P_VALUE:
+            return cls.BORDERLINE
+        return cls.WITHIN_CHANCE
+
+
+@dataclass(frozen=True)
+class AdjustedPValues:
+    """Family-wise adjusted p-values of one pair in one family, one per direction.
+
+    Attributes:
+        positive: ``(count + 1) / (R + 1)``, counting the shuffles whose largest z-score in the
+            family is at least the pair's z-score. Small when the pair is bought together
+            unusually often.
+        negative: The same with the shuffles whose smallest z-score is at most the pair's.
+            Small when the pair is bought together unusually rarely.
+    """
+
+    positive: float
+    negative: float
+
+    @property
+    def smallest(self) -> float:
+        """The smaller of the two directions."""
+        return min(self.positive, self.negative)
 
 
 @dataclass(frozen=True)
@@ -93,6 +152,26 @@ class FamilyThresholds:
         if z > self.upper or z < self.lower:
             return SignificanceState.BEYOND_CHANCE
         return SignificanceState.NOMINALLY_UNUSUAL
+
+    def adjusted_p(self, z: float) -> AdjustedPValues:
+        """Family-wise adjusted p-values of a z-score of a pair in this family; O(log R).
+
+        With no shuffles recorded, both are 1.
+        """
+        shuffles = len(self.maxima)
+        at_least = shuffles - bisect_left(self._sorted_maxima, z)
+        at_most = bisect_right(self._sorted_minima, z)
+        return AdjustedPValues(
+            positive=(at_least + 1) / (shuffles + 1), negative=(at_most + 1) / (shuffles + 1)
+        )
+
+    @cached_property
+    def _sorted_maxima(self) -> list[float]:
+        return sorted(self.maxima)
+
+    @cached_property
+    def _sorted_minima(self) -> list[float]:
+        return sorted(self.minima)
 
 
 class ShuffleWeights:

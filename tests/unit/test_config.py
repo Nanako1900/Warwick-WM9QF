@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from basket_analytics.config import CONFIG_ENV_VAR, AppConfig, locate_config
+from basket_analytics.config import CONFIG_ENV_VAR, AppConfig, ValidationSettings, locate_config
 from basket_analytics.exceptions import ConfigError
 
 VALID_CONFIG = """\
@@ -29,6 +29,11 @@ min_pair_count     = 10
 network_min_weight = 50
 bfs_min_weight     = 30
 
+[validation]
+shuffles       = 1000
+seed           = 20261209
+pair_threshold = 30
+
 [ui]
 page_size         = 50
 sql_row_limit     = 1000
@@ -50,6 +55,9 @@ ALL_KEYS = [
     ("analytics", "min_pair_count"),
     ("analytics", "network_min_weight"),
     ("analytics", "bfs_min_weight"),
+    ("validation", "shuffles"),
+    ("validation", "seed"),
+    ("validation", "pair_threshold"),
     ("ui", "page_size"),
     ("ui", "sql_row_limit"),
     ("ui", "sql_timeout_secs"),
@@ -83,6 +91,17 @@ def test_project_config_matches_design(project_root: Path):
     assert config.ui.page_size == 50
     assert config.ui.sql_row_limit == 1000
     assert config.ui.sql_timeout_secs == 2
+    assert config.validation == ValidationSettings(shuffles=1000, seed=20261209, pair_threshold=30)
+
+
+def test_validation_section_may_be_left_out(tmp_path: Path):
+    start = VALID_CONFIG.index("[validation]")
+    text = VALID_CONFIG[:start] + VALID_CONFIG[VALID_CONFIG.index("[ui]") :]
+    custom = replace_line(VALID_CONFIG, "shuffles", "shuffles = 200")
+
+    assert AppConfig.from_file(write_config(tmp_path, text)).validation == ValidationSettings()
+    assert ValidationSettings() == ValidationSettings(1000, 20261209, 30)
+    assert AppConfig.from_file(write_config(tmp_path, custom)).validation.shuffles == 200
 
 
 def test_relative_paths_resolve_against_config_directory(tmp_path: Path):
@@ -140,6 +159,10 @@ def test_missing_section_raises_config_error_naming_it(tmp_path: Path, section: 
         ("required_columns", 'required_columns = "Date"'),
         ("required_columns", "required_columns = []"),
         ("required_columns", 'required_columns = ["Date", 1]'),
+        ("shuffles", "shuffles = 0"),
+        ("seed", "seed = -1"),
+        ("seed", "seed = 1.5"),
+        ("pair_threshold", 'pair_threshold = "30"'),
     ],
 )
 def test_invalid_value_raises_config_error_naming_key(tmp_path: Path, key: str, line: str):

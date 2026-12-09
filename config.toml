@@ -18,6 +18,11 @@ min_pair_count     = 10        # recommendations ignore item pairs that share fe
 network_min_weight = 50        # the co-occurrence network chart only draws edges at least this heavy
 bfs_min_weight     = 30        # default edge-weight threshold for breadth-first traversal
 
+[validation]
+shuffles       = 1000       # permutation null model (docs/04 §7): number of shuffles R
+seed           = 20261209   # seed of the shuffles, so that a run can be repeated exactly
+pair_threshold = 30         # pairs sharing at least this many baskets form the frequent family
+
 [ui]
 page_size         = 50
 sql_row_limit     = 1000

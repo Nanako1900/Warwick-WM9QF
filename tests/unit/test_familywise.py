@@ -19,7 +19,11 @@ from fractions import Fraction
 import pytest
 
 from basket_analytics.algorithms.familywise import (
+    BORDERLINE_P_VALUE,
+    CLEAR_P_VALUE,
     NOMINAL_Z,
+    AdjustedPValues,
+    AdjustedPVerdict,
     FamilyThresholds,
     ShuffleWeights,
     SignificanceState,
@@ -133,6 +137,63 @@ def test_nearest_rank_needs_values():
         nearest_rank([], Fraction(1, 2))
 
 
+# --------------------------------------------------------------------------- adjusted p-values
+
+# The hand-worked family of the module docstring: maxima = minima = (0, -2.1213, +2.1213), R = 3,
+# so every p-value is (count + 1) / 4.
+HAND_Z = 1.5 / ROOT_HALF
+
+
+@pytest.mark.parametrize(
+    ("z", "positive", "negative"),
+    [
+        (HAND_Z, 2 / 4, 4 / 4),  # one maximum is >= 2.12 (itself); all three minima are <= it
+        (5.0, 1 / 4, 4 / 4),  # no shuffle reaches 5: the smallest possible p, 1 / (R + 1)
+        (0.0, 3 / 4, 3 / 4),  # 0 and 2.12 are >= 0; -2.12 and 0 are <= 0
+        (-HAND_Z, 4 / 4, 2 / 4),
+        (-5.0, 4 / 4, 1 / 4),
+        (math.inf, 1 / 4, 4 / 4),
+        (-math.inf, 4 / 4, 1 / 4),
+    ],
+)
+def test_adjusted_p_values_by_hand(z: float, positive: float, negative: float):
+    family = recorded(2, 1, 3).thresholds(1)
+
+    assert family.adjusted_p(z) == AdjustedPValues(positive, negative)
+
+
+def test_adjusted_p_counts_shuffles_with_an_infinite_extreme():
+    # At min_count 2, shuffle 2's family is empty: its maximum is -inf and its minimum +inf, so
+    # it never counts as at least as extreme as a finite z.
+    family = recorded(2, 1, 3).thresholds(2)
+
+    assert family.adjusted_p(HAND_Z) == AdjustedPValues(2 / 4, 3 / 4)
+    assert family.adjusted_p(-math.inf) == AdjustedPValues(4 / 4, 1 / 4)
+
+
+def test_adjusted_p_without_shuffles_is_one():
+    assert thresholds(upper=3.0, lower=-3.0).adjusted_p(9.0) == AdjustedPValues(1.0, 1.0)
+    assert AdjustedPValues(0.2, 0.05).smallest == 0.05
+
+
+@pytest.mark.parametrize(
+    ("p_value", "verdict"),
+    [
+        (0.0005, AdjustedPVerdict.BEYOND_CHANCE),
+        (CLEAR_P_VALUE - 1e-9, AdjustedPVerdict.BEYOND_CHANCE),
+        (CLEAR_P_VALUE, AdjustedPVerdict.BORDERLINE),
+        (0.043, AdjustedPVerdict.BORDERLINE),
+        (BORDERLINE_P_VALUE - 1e-9, AdjustedPVerdict.BORDERLINE),
+        (BORDERLINE_P_VALUE, AdjustedPVerdict.WITHIN_CHANCE),
+        (1.0, AdjustedPVerdict.WITHIN_CHANCE),
+    ],
+)
+def test_verdict_of_an_adjusted_p_value(p_value: float, verdict: AdjustedPVerdict):
+    assert AdjustedPVerdict.of(p_value) is verdict
+    assert (CLEAR_P_VALUE, BORDERLINE_P_VALUE) == (0.01, 0.10)
+    assert str(AdjustedPVerdict.BORDERLINE) == "borderline: not robust to the number of shuffles"
+
+
 # --------------------------------------------------------------------------- the three states
 
 
@@ -177,6 +238,26 @@ def test_planted_association_is_beyond_chance_in_both_families():
     assert deviation.frequent_state is SignificanceState.BEYOND_CHANCE
     assert deviation.z_score > result.all_pairs.upper
     assert deviation.z_score > result.frequent_pairs.upper
+    # No shuffle comes near it, so both p-values are the smallest possible: 1 / (R + 1).
+    assert deviation.adjusted_p.positive == 1 / 51
+    assert deviation.frequent_adjusted_p is not None
+    assert deviation.frequent_adjusted_p.positive == 1 / 51
+    assert result.strongest_pair() == deviation
+    assert result.smallest_adjusted_p() == 1 / 51
+
+
+def test_a_clear_call_needs_at_least_100_shuffles():
+    # p >= 1 / (R + 1), so with R = 50 even the planted pair is only borderline; with R = 100
+    # its p-value, 1 / 101, falls below CLEAR_P_VALUE.
+    assert AdjustedPVerdict.of(1 / 51) is AdjustedPVerdict.BORDERLINE
+    result = AssociationValidator(
+        repetitions=100, seed=8, min_pair_count=10, comparator_repetitions=0
+    ).validate(planted_rows())
+
+    p_values = result.deviation("nachos", "salsa").frequent_adjusted_p
+    assert p_values is not None
+    assert p_values.positive == 1 / 101
+    assert AdjustedPVerdict.of(p_values.positive) is AdjustedPVerdict.BEYOND_CHANCE
 
 
 def test_random_data_rarely_yield_a_family_wise_pair():

@@ -19,6 +19,16 @@ CONFIG_ENV_VAR = "BASKET_CONFIG"
 DEFAULT_CONFIG_FILE = Path("config.toml")
 RANKING_METRICS = ("count", "confidence", "lift")
 
+VALIDATION_SECTION = "validation"
+DEFAULT_VALIDATION_SHUFFLES = 1000
+"""Shuffles of the permutation null model when the configuration names none."""
+
+DEFAULT_VALIDATION_SEED = 20261209
+"""Seed of the shuffles when the configuration names none."""
+
+DEFAULT_PAIR_THRESHOLD = 30
+"""Shared baskets that make a pair "frequent" for the null model (docs/04 §7.2)."""
+
 
 @dataclass(frozen=True)
 class PathSettings:
@@ -50,6 +60,21 @@ class AnalyticsSettings:
     min_pair_count: int
     network_min_weight: int
     bfs_min_weight: int
+
+
+@dataclass(frozen=True)
+class ValidationSettings:
+    """Settings of the permutation null model (docs/04 §7).
+
+    Attributes:
+        shuffles: Number of shuffles R.
+        seed: Seed of the shuffles.
+        pair_threshold: Pairs sharing at least this many baskets form the frequent family.
+    """
+
+    shuffles: int = DEFAULT_VALIDATION_SHUFFLES
+    seed: int = DEFAULT_VALIDATION_SEED
+    pair_threshold: int = DEFAULT_PAIR_THRESHOLD
 
 
 @dataclass(frozen=True)
@@ -113,6 +138,13 @@ class _SectionReader:
             raise self._invalid(key, "a whole number greater than zero")
         return value
 
+    def read_non_negative_int(self, key: str) -> int:
+        """Return a whole number of zero or more."""
+        value = self._value(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise self._invalid(key, "a whole number of zero or more")
+        return value
+
     def read_positive_number(self, key: str) -> float:
         """Return a number (whole or fractional) greater than zero."""
         value = self._value(key)
@@ -138,6 +170,8 @@ class AppConfig:
         cleaning: Loading and cleaning settings.
         analytics: Analytics and algorithm defaults.
         ui: Presentation-layer limits.
+        validation: Null-model settings; the ``[validation]`` section may be left out, which
+            gives the defaults, but if it is present every key in it is required.
     """
 
     source: Path
@@ -145,6 +179,7 @@ class AppConfig:
     cleaning: CleaningSettings
     analytics: AnalyticsSettings
     ui: UiSettings
+    validation: ValidationSettings = ValidationSettings()
 
     @classmethod
     def from_file(cls, path: Path) -> "AppConfig":
@@ -168,6 +203,7 @@ class AppConfig:
             cleaning=_read_cleaning(_SectionReader(document, "cleaning", source)),
             analytics=_read_analytics(_SectionReader(document, "analytics", source)),
             ui=_read_ui(_SectionReader(document, "ui", source)),
+            validation=_read_validation(document, source),
         )
 
     @classmethod
@@ -238,4 +274,15 @@ def _read_ui(reader: _SectionReader) -> UiSettings:
         page_size=reader.read_positive_int("page_size"),
         sql_row_limit=reader.read_positive_int("sql_row_limit"),
         sql_timeout_secs=reader.read_positive_number("sql_timeout_secs"),
+    )
+
+
+def _read_validation(document: Mapping[str, object], source: Path) -> ValidationSettings:
+    if VALIDATION_SECTION not in document:
+        return ValidationSettings()
+    reader = _SectionReader(document, VALIDATION_SECTION, source)
+    return ValidationSettings(
+        shuffles=reader.read_positive_int("shuffles"),
+        seed=reader.read_non_negative_int("seed"),
+        pair_threshold=reader.read_positive_int("pair_threshold"),
     )

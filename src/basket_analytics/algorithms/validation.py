@@ -3,9 +3,11 @@
 Are the associations in the real data more than chance?
 
 The item column of the raw ``(basket key, item)`` rows is shuffled with a seeded
-:class:`random.Random`. Every basket keeps its number of raw rows and every item its number of
-raw rows; only which item sits in which basket changes. Each shuffled table is grouped into
-baskets exactly like the real one (an item repeated inside a basket counts once) and turned
+:class:`random.Random`. The rows are first put in a canonical order (by basket key, then item
+name), so the same seed gives the same result whatever order the rows arrive in: read from the
+CSV file or from the database. Every basket keeps its number of raw rows and every item its
+number of raw rows; only which item sits in which basket changes. Each shuffled table is grouped
+into baskets exactly like the real one (an item repeated inside a basket counts once) and turned
 into a co-occurrence graph. Any association left in a shuffled graph comes only from item
 popularity and basket sizes, not from customers' choices. Repeating this R times gives the
 distribution of each measure under pure chance.
@@ -17,7 +19,8 @@ The result (:class:`~basket_analytics.algorithms.validation_results.ValidationRe
 - for every pair that occurs in the real data, a z-score of its basket count against the
   shuffled mean and standard deviation, classified against the nominal ``|z| >= 2`` and against
   family-wise critical values (:mod:`basket_analytics.algorithms.familywise`) for two families:
-  all pairs that occur, and pairs sharing at least the threshold number of baskets;
+  all pairs that occur, and pairs sharing at least the threshold number of baskets; with a
+  family-wise adjusted p-value per direction in each family;
 - the hypergeometric comparator of §7.3 for the real data and for the first few shuffles.
 
 One shuffle and rebuild costs O(n + sum of m squared) for n raw rows; R shuffles cost R times
@@ -222,12 +225,13 @@ class AssociationValidator:
         """Compare the real rows with R shuffles of their item column.
 
         Args:
-            rows: Raw ``(basket key, item)`` rows, one per row of the source data; an item
-                bought twice in a basket appears twice.
+            rows: Raw ``(basket key, item)`` rows, one per row of the source data, in any
+                order; an item bought twice in a basket appears twice.
 
         Returns:
             Indicators, composition, per-pair deviations, thresholds and comparator results.
         """
+        rows = sorted(rows)  # canonical order: the shuffles must not depend on storage order
         observed_graph = graph_from_rows(rows)
         run = self._run_shuffles(rows)
         all_pairs = run.weights.thresholds(1)
@@ -293,10 +297,19 @@ def _deviations(
     for edge in sorted(observed.edges(), key=lambda edge: (edge.first, edge.second)):
         mean, sd = weights.statistics(edge.first, edge.second)
         z = z_score(edge.weight, mean, sd)
-        frequent = frequent_pairs.state(z) if edge.weight >= frequent_pairs.min_count else None
+        in_family = edge.weight >= frequent_pairs.min_count
         result.append(
             PairDeviation(
-                edge.first, edge.second, edge.weight, mean, sd, z, all_pairs.state(z), frequent
+                first=edge.first,
+                second=edge.second,
+                observed=edge.weight,
+                shuffled_mean=mean,
+                shuffled_sd=sd,
+                z_score=z,
+                state=all_pairs.state(z),
+                frequent_state=frequent_pairs.state(z) if in_family else None,
+                adjusted_p=all_pairs.adjusted_p(z),
+                frequent_adjusted_p=frequent_pairs.adjusted_p(z) if in_family else None,
             )
         )
     return tuple(result)
