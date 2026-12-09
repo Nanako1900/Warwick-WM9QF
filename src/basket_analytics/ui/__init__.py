@@ -1,1 +1,1 @@
-"""Presentation layer: command-line interface (and, later, the Streamlit dashboard)."""
+"""Presentation layer: the command-line interface and the Streamlit dashboard (docs/02 §5)."""

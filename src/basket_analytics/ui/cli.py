@@ -16,10 +16,13 @@ from typing import TextIO
 
 from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
 from basket_analytics.exceptions import BasketSystemError
+from basket_analytics.ui.cli_charts import CHARTS, run_charts
 from basket_analytics.ui.cli_common import EXIT_FAILURE, EXIT_SUCCESS
+from basket_analytics.ui.cli_dashboard import DASHBOARD, run_dashboard
 from basket_analytics.ui.cli_ingest import INGEST, run_ingest
 from basket_analytics.ui.cli_queries import QUERIES, run_queries
 from basket_analytics.ui.cli_summary import SUMMARY, run_summary
+from basket_analytics.ui.cli_validate import VALIDATE, run_validate
 
 PROGRAM_NAME = "basket-analytics"
 
@@ -42,11 +45,23 @@ class Subcommand:
 SUBCOMMANDS = (
     Subcommand(INGEST, "load, clean and store the dataset; print the report", run_ingest),
     Subcommand(
+        CHARTS,
+        "save charts CH-1 to CH-7 as PNG files under <evidence_dir>/charts/",
+        run_charts,
+    ),
+    Subcommand(
         QUERIES,
         "run the named queries and three query plans; save them under <evidence_dir>/sql/",
         run_queries,
     ),
     Subcommand(SUMMARY, "print the overview figures and the item and member rankings", run_summary),
+    Subcommand(
+        VALIDATE,
+        "test the associations against shuffled data; save the result under "
+        "<evidence_dir>/algorithms/",
+        run_validate,
+    ),
+    Subcommand(DASHBOARD, "start the Streamlit dashboard", run_dashboard),
 )
 """Every subcommand, in the order ``--help`` lists them."""
 

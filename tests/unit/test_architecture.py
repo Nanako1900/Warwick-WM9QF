@@ -122,3 +122,104 @@ def test_import_scan_sees_forbidden_imports():
 
     assert "basket_analytics.storage.store" in modules
     assert not all(module.startswith(ALGORITHM_PROJECT_IMPORTS) for module in modules)
+
+
+# --------------------------------------------------------------------------- presentation layer
+# docs/02 §1 and §5.1: only ui/ uses Streamlit; the pages hold no business logic and no SQL.
+
+UI_DIR = PACKAGE_DIR / "ui"
+STREAMLIT_SCRIPTS = sorted(
+    [UI_DIR / "streamlit_app.py", *(UI_DIR / "web_pages").glob("[!_]*.py")]  # not __init__.py
+)
+"""Scripts Streamlit runs itself: the entry point and one script per page."""
+
+SQL_STATEMENT_START = re.compile(
+    r"^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|PRAGMA|ATTACH|DETACH"
+    r"|VACUUM|BEGIN|COMMIT|ROLLBACK|EXPLAIN|ANALYZE|REINDEX)\b"
+)
+"""A string that starts like an SQL statement (keywords in capitals, as the project writes them)."""
+
+
+def ui_files() -> list[Path]:
+    return [path for path in python_files() if layer_of(path) == "ui"]
+
+
+def test_scan_finds_the_dashboard_scripts():
+    pages = {path.name for path in STREAMLIT_SCRIPTS}
+
+    assert {"streamlit_app.py", "data.py", "browse.py", "manage.py", "sql.py"} <= pages
+    assert set(STREAMLIT_SCRIPTS) <= set(ui_files())  # web_pages/ is part of the scan
+
+
+@pytest.mark.parametrize("path", STREAMLIT_SCRIPTS, ids=lambda p: p.name)
+def test_dashboard_scripts_import_streamlit_and_the_scan_sees_it(path: Path):
+    # The rule "only ui/ imports streamlit" is only worth something if the scan sees imports.
+    assert "streamlit" in imported_modules(path)
+
+
+@pytest.mark.parametrize("path", ui_files(), ids=lambda p: str(p.relative_to(UI_DIR)))
+def test_ui_has_no_sql_statements(path: Path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    strings = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+
+    assert [text for text in strings if SQL_STATEMENT_START.search(text)] == []
+    assert sql_literals(path) == []
+
+
+@pytest.mark.parametrize("path", ui_files(), ids=lambda p: str(p.relative_to(UI_DIR)))
+def test_ui_never_opens_sqlite_itself(path: Path):
+    assert "sqlite3" not in imported_modules(path)
+
+
+def test_ui_sql_detector_recognises_statements():
+    assert SQL_STATEMENT_START.search("DROP TABLE items")
+    assert SQL_STATEMENT_START.search("  ATTACH DATABASE 'x' AS rw")
+    assert not SQL_STATEMENT_START.search("Explain query plan")
+    assert not SQL_STATEMENT_START.search("Delete basket")
+
+
+def magic_expressions(body: list[ast.stmt], docstring_allowed: bool) -> list[ast.expr]:
+    """Expression statements Streamlit's "magic" would display with ``st.write``.
+
+    Streamlit rewrites every expression statement of a script that is not a call, a docstring
+    (first statement of the module or of a function), ``yield`` or ``await`` into
+    ``st.write(...)``, recursing into functions, ``with``, ``if``, loops and ``try``. An
+    attribute docstring after a constant is such an expression: it would appear on the page.
+    """
+    found: list[ast.expr] = []
+    for index, node in enumerate(body):
+        if isinstance(node, ast.Expr):
+            value = node.value
+            docstring = docstring_allowed and index == 0 and isinstance(value, ast.Constant)
+            if not docstring and not isinstance(value, ast.Call | ast.Await | ast.Yield):
+                found.append(value)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            found.extend(magic_expressions(node.body, docstring_allowed=True))
+        else:
+            for field in ("body", "orelse", "finalbody"):
+                inner = getattr(node, field, None)
+                if isinstance(inner, list) and not isinstance(node, ast.ClassDef):
+                    found.extend(magic_expressions(inner, docstring_allowed=False))
+    return found
+
+
+@pytest.mark.parametrize("path", STREAMLIT_SCRIPTS, ids=lambda p: p.name)
+def test_dashboard_scripts_show_nothing_by_accident(path: Path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+
+    assert [ast.unparse(node)[:60] for node in magic_expressions(tree.body, True)] == []
+
+
+def test_magic_scan_finds_an_attribute_docstring():
+    tree = ast.parse(
+        '"""Module."""\nLIMIT = 5\n"""Rows shown."""\n\ndef f():\n    """Doc."""\n    x\n'
+    )
+
+    assert [ast.unparse(node) for node in magic_expressions(tree.body, True)] == [
+        "'Rows shown.'",
+        "x",
+    ]

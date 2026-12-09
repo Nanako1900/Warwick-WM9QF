@@ -1,0 +1,262 @@
+"""The Relationships page: items bought together, checked against chance (FR-6.7, FR-6.9).
+
+The recommendation table of docs/04 §4 (ALG-1) for a chosen item, k, ranking metric, minimum
+co-occurrence and scope, each row with the statistical annotation of docs/04 §7.4 from the
+saved validation result; the validation can be run from here and is saved for later sessions
+(FR-4.13). Below it the hub items (ALG-3), the most common pairs (ALG-2) and triples (ALG-5),
+and the charts CH-5 and CH-7. Everything comes from the cached :class:`AlgorithmService`.
+"""
+
+from dataclasses import dataclass
+from functools import partial
+
+import streamlit as st
+
+from basket_analytics.algorithms.validation_results import ValidationResult
+from basket_analytics.analytics.algorithm_service import Scope
+from basket_analytics.analytics.validation_store import SavedState, StoredValidation
+from basket_analytics.config import RANKING_METRICS, AppConfig
+from basket_analytics.ui import frames, wording
+from basket_analytics.ui.cli_queries import EXAMPLE_ITEM
+from basket_analytics.ui.web_feedback import flash, guarded, perform, show_flash
+from basket_analytics.ui.web_services import (
+    algorithms,
+    analytics,
+    current_config,
+    repository,
+    require_data,
+    show_figure,
+    show_table,
+    validation_store,
+    visualisation,
+)
+from basket_analytics.validation import InputValidator
+
+VALIDATE = "validate"
+RECOMMEND = "recommend"
+MAX_K = 50
+LOWEST_MIN_COUNT = 1
+SCOPE_LABELS = {
+    Scope.BASKET: "Basket: one member's shopping on one day",
+    Scope.MEMBER: "Member: everything one member ever bought",
+}
+
+_MIN_COUNT_KEY = "relationships_min_count"
+
+# The state of the saved validation result for a scope, and the result if there is one.
+Saved = tuple[SavedState, StoredValidation | None]
+
+
+@dataclass(frozen=True)
+class Choice:
+    """What the user asked about."""
+
+    item: str
+    k: int
+    metric: str
+    min_count: int
+    scope: Scope
+
+
+def render() -> None:
+    """Draw the Relationships page."""
+    config = current_config()
+    st.title("Relationships")
+    st.info(wording.VERDICT_EXPLANATION)
+    if not require_data(config):
+        return
+    choice = _choose(config)
+    if choice is None:
+        return
+    saved = _saved_validation(config, choice.scope)
+    _recommendations(config, choice, saved)
+    _validation_section(config, choice.scope, saved)
+    _graph_rankings(config, choice)
+    _charts(config, saved)
+
+
+def _choose(config: AppConfig) -> Choice | None:
+    """The item, k, metric, minimum co-occurrence and scope, checked (EXT-4)."""
+    items = guarded(config, RECOMMEND, {}, lambda: _item_names(config))
+    if not items:
+        return None
+    item_column, k_column, metric_column, count_column = st.columns(4)
+    default_item = items.index(EXAMPLE_ITEM) if EXAMPLE_ITEM in items else 0
+    item = item_column.selectbox("Item", items, index=default_item, key="relationships_item")
+    k = k_column.number_input(
+        "Number of related items (k)",
+        min_value=1,
+        max_value=MAX_K,
+        value=config.analytics.default_top_n,
+        key="relationships_k",
+    )
+    metric = metric_column.selectbox(
+        "Rank by",
+        RANKING_METRICS,
+        index=RANKING_METRICS.index(config.analytics.default_metric),
+        key="relationships_metric",
+    )
+    min_count = count_column.number_input(
+        "Minimum co-occurrence",
+        min_value=LOWEST_MIN_COUNT,
+        value=config.analytics.min_pair_count,
+        key=_MIN_COUNT_KEY,
+    )
+    scope = st.radio(
+        "What counts as together",
+        list(SCOPE_LABELS),
+        format_func=SCOPE_LABELS.__getitem__,
+        horizontal=True,
+        key="relationships_scope",
+    )
+    validator = InputValidator()
+    params = {"item": item, "k": k, "metric": metric, "min_count": min_count}
+    checked_k = guarded(config, RECOMMEND, params, lambda: validator.validate_top_k(int(k)))
+    if checked_k is None:
+        return None
+    return Choice(str(item), checked_k, str(metric), int(min_count), Scope(scope))
+
+
+def _item_names(config: AppConfig) -> list[str]:
+    """Every item that appears in a basket, A to Z."""
+    return sorted(str(name) for name in analytics(config).top_items()["item"])
+
+
+def _saved_validation(config: AppConfig, scope: Scope) -> Saved:
+    """The state of the saved result; a current one annotates the recommendations."""
+    store = validation_store(config)
+
+    def read() -> Saved:
+        version = repository(config).data_version()
+        state = store.state(version, scope)
+        stored = None if state is SavedState.MISSING else store.load(scope)
+        if state is SavedState.CURRENT and stored is not None:
+            algorithms(config).adopt_validation(stored.result, stored.data_version, scope)
+        return state, stored
+
+    saved = guarded(config, VALIDATE, {"scope": scope.value}, read)
+    return (SavedState.MISSING, None) if saved is None else saved
+
+
+def _recommendations(config: AppConfig, choice: Choice, saved: Saved) -> None:
+    """The recommendation table, or why there is none (docs/04 §4)."""
+    st.subheader(f"Bought together with {choice.item}")
+    state, stored = saved
+    if state is SavedState.CURRENT and stored is not None:
+        st.markdown(wording.validation_finding(stored.result))
+    params = {"item": choice.item, "k": choice.k, "metric": choice.metric}
+    rows = guarded(
+        config,
+        RECOMMEND,
+        {**params, "min_count": choice.min_count, "scope": choice.scope.value},
+        lambda: algorithms(config).recommend(
+            choice.item, choice.k, choice.metric, choice.min_count, choice.scope
+        ),
+    )
+    if rows is None:
+        return
+    if not rows:
+        st.warning(wording.empty_recommendations(choice.item, choice.min_count, choice.scope))
+        if choice.min_count > LOWEST_MIN_COUNT:
+            st.button(
+                f"Lower the minimum co-occurrence to {LOWEST_MIN_COUNT}",
+                key="relationships_lower",
+                on_click=_lower_min_count,
+            )
+        return
+    show_table(
+        frames.recommendation_frame(rows, choice.scope), formats=frames.RECOMMENDATION_FORMATS
+    )
+    st.caption(
+        f"Ranked by {choice.metric}; ties by name. Every row shows the co-occurrence count, "
+        f"confidence and lift whatever the ranking. {wording.ADJUSTED_P_NOTE}"
+    )
+
+
+def _lower_min_count() -> None:
+    """Set the minimum co-occurrence box to its lowest value (docs/04 §4)."""
+    st.session_state[_MIN_COUNT_KEY] = LOWEST_MIN_COUNT
+
+
+def _validation_section(config: AppConfig, scope: Scope, saved: Saved) -> None:
+    """The state of the saved result and the button that runs the validation again."""
+    st.subheader("Validation against shuffled data")
+    show_flash(VALIDATE)
+    state, stored = saved
+    st.markdown(f"**State: {state.value}.** {wording.validation_state_text(state)}")
+    if stored is not None:
+        st.caption(wording.stored_validation_details(stored))
+    settings = config.validation
+    label = f"Run the validation ({settings.shuffles:,} shuffles, {scope.value} scope)"
+    if not st.button(label, key="run_validation", icon=":material/shuffle:"):
+        return
+    spinner = (
+        f"Shuffling the data {settings.shuffles:,} times. On the full dataset 1,000 shuffles "
+        "take about a minute; the page waits until they are done."
+    )
+    params = {"scope": scope.value, "shuffles": settings.shuffles, "seed": settings.seed}
+    with st.spinner(spinner, show_time=True):
+        outcome = perform(config, VALIDATE, params, partial(_validate, config, scope))
+    flash(VALIDATE, outcome)
+    st.rerun()
+
+
+def _validate(config: AppConfig, scope: Scope) -> str:
+    """Run the null model with the configured settings and save the result (docs/04 §7)."""
+    settings = config.validation
+    version = repository(config).data_version()
+    result = algorithms(config).validate_associations(
+        settings.shuffles, settings.seed, scope, settings.pair_threshold
+    )
+    path = validation_store(config).save(StoredValidation(result, scope, version))
+    return f"Validation saved to {path.name}. {wording.validation_finding(result)}"
+
+
+def _graph_rankings(config: AppConfig, choice: Choice) -> None:
+    """Hub items, the most common pairs and triples, at the chosen scope and k."""
+    service = algorithms(config)
+    scope, k, min_count = choice.scope, choice.k, choice.min_count
+    hubs_column, pairs_column = st.columns(2)
+    with hubs_column:
+        st.subheader("Hub items")
+        st.caption("Items with the largest weighted degree: shared baskets summed over pairs.")
+        hubs = guarded(config, "hub_items", {"k": k}, lambda: service.hub_items(k, scope))
+        if hubs is not None:
+            show_table(frames.hubs_frame(hubs))
+    with pairs_column:
+        st.subheader("Most common pairs")
+        st.caption(f"Pairs bought together at least {min_count:,} times.")
+        pairs = guarded(
+            config, "top_pairs", {"k": k}, lambda: service.top_pairs(k, min_count, scope)
+        )
+        if pairs is not None:
+            show_table(frames.pairs_frame(pairs, scope), "No pair reaches the minimum.")
+    st.subheader("Most common triples")
+    triples = guarded(
+        config, "triples", {"k": k}, lambda: service.frequent_triples(k, min_count, scope)
+    )
+    if triples is not None:
+        show_table(frames.triples_frame(triples, scope), "No three items reach the minimum.")
+
+
+def _charts(config: AppConfig, saved: Saved) -> None:
+    """CH-5, the co-occurrence network, and CH-7, real against shuffled data."""
+    charts = visualisation(config)
+    state, stored = saved
+    current: ValidationResult | None = (
+        stored.result if state is SavedState.CURRENT and stored is not None else None
+    )
+    network_column, null_column = st.columns(2)
+    with network_column:
+        network = guarded(config, "chart", {"chart": "CH-5"}, charts.cooccurrence_network)
+        if network is not None:
+            show_figure(network, "Network of items bought together in many baskets.")
+    with null_column:
+        null = guarded(
+            config, "chart", {"chart": "CH-7"}, lambda: charts.observed_vs_shuffled(current)
+        )
+        if null is not None:
+            show_figure(null, "Histograms of each indicator over the shuffles, real value marked.")
+
+
+render()
