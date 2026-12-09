@@ -76,7 +76,9 @@ def test_column_names_are_stripped_and_extra_columns_dropped(cleaner: DataCleane
         (None, None, None),
     ],
 )
-def test_clean_01_empty_values_are_quarantined_as_missing(row: tuple[str | None, ...]):
+def test_clean_01_empty_values_are_quarantined_as_missing(
+    row: tuple[str | None, str | None, str | None],
+):
     result = clean(row, ("2", "05-01-2015", "milk"))
 
     assert reasons(result) == [MISSING_VALUE]
