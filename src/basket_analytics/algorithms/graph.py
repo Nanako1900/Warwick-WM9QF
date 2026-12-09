@@ -98,17 +98,19 @@ class CooccurrenceGraph:
         """Remove one basket that was added before, in O(m squared).
 
         Edges whose weight falls to zero are deleted, and so are items that are left in no
-        basket. The graph cannot tell which baskets were added, only whether removing this one
-        leaves a consistent graph; if not, nothing is changed.
+        basket. The graph does not record individual baskets, so removing a basket that was
+        never added is rejected only when that can be seen in O(m squared): a missing item or
+        pair, or an item whose last basket this would be although it shares other baskets.
+        Removing such a basket never leaves an edge to a deleted item; when it is rejected,
+        nothing is changed. Other misuse (for example removing {a} when a was only ever added
+        together with b) is not detected and leaves counts no set of baskets could produce.
 
         Args:
             items: The basket's items; repeats count once.
 
         Raises:
             InvalidInputError: If the basket has no items.
-            RecordNotFoundError: If an item, or a pair of items, of the basket is not in the
-                graph, or if an item would be left in no basket while still joined to items
-                outside this basket.
+            RecordNotFoundError: If the basket cannot have been added, as described above.
         """
         distinct = _distinct_items(items)
         self._check_removable(distinct)
@@ -225,8 +227,16 @@ class CooccurrenceGraph:
             if second not in self._adjacency[first]:
                 raise _never_added(f"{first!r} and {second!r} never share a basket")
         for item in distinct:
-            if self._item_baskets[item] == 1 and len(self._adjacency[item]) != len(distinct) - 1:
+            if self._item_baskets[item] == 1 and not self._only_this_basket(item, distinct):
                 raise _never_added(f"{item!r} would be left in no basket but still have edges")
+
+    def _only_this_basket(self, item: str, distinct: list[str]) -> bool:
+        """Whether every edge of ``item`` goes to another item of the basket with weight 1.
+
+        Only then does removing the basket take all of the item's edges with it. O(m).
+        """
+        row = self._adjacency[item]
+        return len(row) == len(distinct) - 1 and all(weight == 1 for weight in row.values())
 
     def _decrement_edge(self, source: str, target: str) -> None:
         row = self._adjacency[source]
