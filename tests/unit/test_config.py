@@ -1,0 +1,216 @@
+"""Tests for AppConfig (EXT-6, T-CFG-01)."""
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from basket_analytics.config import CONFIG_ENV_VAR, AppConfig, locate_config
+from basket_analytics.exceptions import ConfigError
+
+VALID_CONFIG = """\
+[paths]
+raw_csv      = "Supermarket_dataset_PAI.csv"
+database     = "data/processed/basket.db"
+cleaned_csv  = "data/processed/cleaned_basket_lines.csv"
+rejects_csv  = "data/processed/rejected_rows.csv"
+export_dir   = "exports"
+evidence_dir = "evidence"
+log_file     = "logs/activity.log"
+
+[cleaning]
+required_columns = ["Member_number", "Date", "itemDescription"]
+date_format      = "%d-%m-%Y"
+
+[analytics]
+default_top_n      = 10
+default_metric     = "lift"
+min_pair_count     = 10
+network_min_weight = 50
+bfs_min_weight     = 30
+
+[ui]
+page_size         = 50
+sql_row_limit     = 1000
+sql_timeout_secs  = 2
+"""
+
+ALL_KEYS = [
+    ("paths", "raw_csv"),
+    ("paths", "database"),
+    ("paths", "cleaned_csv"),
+    ("paths", "rejects_csv"),
+    ("paths", "export_dir"),
+    ("paths", "evidence_dir"),
+    ("paths", "log_file"),
+    ("cleaning", "required_columns"),
+    ("cleaning", "date_format"),
+    ("analytics", "default_top_n"),
+    ("analytics", "default_metric"),
+    ("analytics", "min_pair_count"),
+    ("analytics", "network_min_weight"),
+    ("analytics", "bfs_min_weight"),
+    ("ui", "page_size"),
+    ("ui", "sql_row_limit"),
+    ("ui", "sql_timeout_secs"),
+]
+
+
+def write_config(directory: Path, text: str = VALID_CONFIG) -> Path:
+    path = directory / "config.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def replace_line(text: str, key: str, new_line: str) -> str:
+    lines = [new_line if line.split("=")[0].strip() == key else line for line in text.splitlines()]
+    return "\n".join(lines) + "\n"
+
+
+def test_project_config_matches_design(project_root: Path):
+    config = AppConfig.from_file(project_root / "config.toml")
+
+    assert config.paths.raw_csv == project_root / "Supermarket_dataset_PAI.csv"
+    assert config.paths.database == project_root / "data/processed/basket.db"
+    assert config.paths.log_file == project_root / "logs/activity.log"
+    assert config.cleaning.required_columns == ("Member_number", "Date", "itemDescription")
+    assert config.cleaning.date_format == "%d-%m-%Y"
+    assert config.analytics.default_top_n == 10
+    assert config.analytics.default_metric == "lift"
+    assert config.analytics.min_pair_count == 10
+    assert config.analytics.network_min_weight == 50
+    assert config.analytics.bfs_min_weight == 30
+    assert config.ui.page_size == 50
+    assert config.ui.sql_row_limit == 1000
+    assert config.ui.sql_timeout_secs == 2
+
+
+def test_relative_paths_resolve_against_config_directory(tmp_path: Path):
+    config = AppConfig.from_file(write_config(tmp_path))
+
+    assert config.paths.cleaned_csv == tmp_path / "data/processed/cleaned_basket_lines.csv"
+    assert config.paths.export_dir == tmp_path / "exports"
+    assert config.source == tmp_path / "config.toml"
+
+
+def test_absolute_paths_are_kept(tmp_path: Path):
+    target = tmp_path / "elsewhere" / "basket.db"
+    text = replace_line(VALID_CONFIG, "database", f'database = "{target.as_posix()}"')
+
+    config = AppConfig.from_file(write_config(tmp_path, text))
+
+    assert config.paths.database == target
+
+
+def test_config_is_frozen(tmp_path: Path):
+    config = AppConfig.from_file(write_config(tmp_path))
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        config.ui = config.ui  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(("section", "key"), ALL_KEYS)
+def test_missing_key_raises_config_error_naming_it(tmp_path: Path, section: str, key: str):
+    text = "\n".join(
+        line for line in VALID_CONFIG.splitlines() if line.split("=")[0].strip() != key
+    )
+
+    with pytest.raises(ConfigError, match=rf"'{section}\.{key}'"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize("section", ["paths", "cleaning", "analytics", "ui"])
+def test_missing_section_raises_config_error_naming_it(tmp_path: Path, section: str):
+    text = VALID_CONFIG.replace(f"[{section}]", "[unrelated]")
+
+    with pytest.raises(ConfigError, match=rf"'{section}'"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("key", "line"),
+    [
+        ("default_top_n", 'default_top_n = "ten"'),
+        ("default_top_n", "default_top_n = 0"),
+        ("page_size", "page_size = true"),
+        ("sql_timeout_secs", "sql_timeout_secs = -1"),
+        ("date_format", "date_format = 5"),
+        ("date_format", 'date_format = ""'),
+        ("database", "database = 3"),
+        ("required_columns", 'required_columns = "Date"'),
+        ("required_columns", "required_columns = []"),
+        ("required_columns", 'required_columns = ["Date", 1]'),
+    ],
+)
+def test_invalid_value_raises_config_error_naming_key(tmp_path: Path, key: str, line: str):
+    text = replace_line(VALID_CONFIG, key, line)
+
+    with pytest.raises(ConfigError, match=key):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+def test_unknown_metric_is_rejected(tmp_path: Path):
+    text = replace_line(VALID_CONFIG, "default_metric", 'default_metric = "support"')
+
+    with pytest.raises(ConfigError, match="default_metric"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+def test_fractional_timeout_is_accepted(tmp_path: Path):
+    text = replace_line(VALID_CONFIG, "sql_timeout_secs", "sql_timeout_secs = 0.5")
+
+    assert AppConfig.from_file(write_config(tmp_path, text)).ui.sql_timeout_secs == 0.5
+
+
+def test_missing_file_raises_config_error_with_path(tmp_path: Path):
+    missing = tmp_path / "nope.toml"
+
+    with pytest.raises(ConfigError, match="nope.toml"):
+        AppConfig.from_file(missing)
+
+
+def test_malformed_toml_raises_config_error(tmp_path: Path):
+    with pytest.raises(ConfigError, match="not valid TOML"):
+        AppConfig.from_file(write_config(tmp_path, "[paths\nraw_csv = "))
+
+
+def test_locate_prefers_explicit_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    explicit = tmp_path / "explicit.toml"
+    monkeypatch.setenv(CONFIG_ENV_VAR, str(tmp_path / "from_env.toml"))
+    monkeypatch.chdir(tmp_path)
+
+    assert locate_config(explicit) == explicit
+
+
+def test_locate_falls_back_to_environment_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from_env = tmp_path / "from_env.toml"
+    monkeypatch.setenv(CONFIG_ENV_VAR, str(from_env))
+    monkeypatch.chdir(tmp_path)
+
+    assert locate_config() == from_env
+
+
+def test_locate_falls_back_to_current_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    assert locate_config() == Path("config.toml")
+
+
+def test_empty_environment_variable_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(CONFIG_ENV_VAR, "")
+    monkeypatch.chdir(tmp_path)
+
+    assert locate_config() == Path("config.toml")
+
+
+def test_load_uses_lookup_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    env_config = write_config(env_dir)
+    monkeypatch.setenv(CONFIG_ENV_VAR, str(env_config))
+
+    assert AppConfig.load().source == env_config
+    assert AppConfig.load(write_config(tmp_path)).source == tmp_path / "config.toml"

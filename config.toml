@@ -1,0 +1,24 @@
+[paths]
+raw_csv      = "Supermarket_dataset_PAI.csv"
+database     = "data/processed/basket.db"
+cleaned_csv  = "data/processed/cleaned_basket_lines.csv"
+rejects_csv  = "data/processed/rejected_rows.csv"
+export_dir   = "exports"
+evidence_dir = "evidence"
+log_file     = "logs/activity.log"
+
+[cleaning]
+required_columns = ["Member_number", "Date", "itemDescription"]
+date_format      = "%d-%m-%Y"
+
+[analytics]
+default_top_n      = 10
+default_metric     = "lift"    # count | confidence | lift
+min_pair_count     = 10        # recommendations ignore item pairs that share fewer baskets than this
+network_min_weight = 50        # the co-occurrence network chart only draws edges at least this heavy
+bfs_min_weight     = 30        # default edge-weight threshold for breadth-first traversal
+
+[ui]
+page_size         = 50
+sql_row_limit     = 1000
+sql_timeout_secs  = 2
