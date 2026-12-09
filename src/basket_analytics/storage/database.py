@@ -16,9 +16,10 @@ has been imported reports that clearly instead of leaving an empty file behind.
 :meth:`DatabaseManager.open_restricted` provides the connection for SQL the user types on the
 SQL page (docs/01 §3, docs/02 §1). ``mode=ro`` alone is not enough there: it binds only the
 main database, and a database attached with ``ATTACH`` is writable even if it is the same
-file. The restricted connection therefore has four layers: it is new for every statement and
-read-only; an authorizer allows only what reading needs; no database may be attached; and a
-progress handler stops statements that run past a time limit.
+file. The restricted connection therefore has five layers: it is new for every statement and
+read-only; an authorizer allows only what reading needs; no database may be attached; no
+string or BLOB may exceed a size limit; and a progress handler stops statements that run past
+a time limit.
 """
 
 import sqlite3
@@ -71,6 +72,17 @@ functions keep working, and the set of built-ins differs between SQLite versions
 
 MAX_ATTACHED_DATABASES = 0
 """``SQLITE_LIMIT_ATTACHED`` of the restricted connection: a second barrier against ``ATTACH``."""
+
+MAX_VALUE_BYTES = 1_000_000
+"""``SQLITE_LIMIT_LENGTH`` of the restricted connection: the largest string or BLOB, in bytes.
+
+Measured on the real data (2026-12-09): the largest value any named query returns is 25 bytes
+(the item name ``packaged fruit/vegetables``), the largest stored value 350 bytes (a statement
+in ``sqlite_master``), and even ``group_concat`` over all 38,006 basket lines gives 435,270
+bytes. SQLite's default is 1,000,000,000. One huge value, such as ``zeroblob(1000000000)``, is
+a single step for the time limit and would be allocated in full; above this limit SQLite fails
+with "string or blob too big" instead (``printf`` returns NULL instead of failing).
+"""
 
 PROGRESS_CHECK_INSTRUCTIONS = 1_000
 """Virtual-machine instructions between two checks of the time limit (microseconds of work)."""
@@ -197,12 +209,14 @@ class DatabaseManager:
     def open_restricted(self, timeout_secs: float) -> Generator[sqlite3.Connection, None, None]:
         """Open a new restricted read-only connection for user-written SQL; close it afterwards.
 
-        The four layers of docs/01 §3, in the order they are applied:
+        The four layers of docs/01 §3 plus a size limit, in the order they are applied:
 
         1. The connection is opened with ``mode=ro`` and closed when the block ends; it is never
            cached or shared. ``SqlConsole`` opens one per statement, so no state carries over
            from one statement to the next.
-        2. ``SQLITE_LIMIT_ATTACHED`` is 0, so ``ATTACH`` fails even without the authorizer.
+        2. ``SQLITE_LIMIT_ATTACHED`` is 0, so ``ATTACH`` fails even without the authorizer,
+           and ``SQLITE_LIMIT_LENGTH`` is :data:`MAX_VALUE_BYTES`, so no single string or BLOB
+           can grow large enough to exhaust memory.
         3. :func:`restricted_authorizer` refuses every action except reading; this rejects
            ``ATTACH``, ``VACUUM INTO``, ``PRAGMA``, temporary tables, transactions and writes.
            Installing it expires every statement compiled before, so the ``PRAGMA`` statements
@@ -291,6 +305,7 @@ class DatabaseManager:
 def _restrict(connection: sqlite3.Connection, timeout_secs: float) -> None:
     """Apply layers 2 to 4 of :meth:`DatabaseManager.open_restricted` to a new connection."""
     connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, MAX_ATTACHED_DATABASES)
+    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)
     connection.set_authorizer(restricted_authorizer)
     deadline = time.monotonic() + timeout_secs
     connection.set_progress_handler(

@@ -2,18 +2,19 @@
 
 :class:`SqlConsole` runs one statement at a time on a connection from
 :meth:`DatabaseManager.open_restricted`: new, read-only, with an authorizer that allows only
-reading, no attached databases and a time limit. The console adds the last safeguard, the cap
-on the number of rows: it fetches one row more than the cap to find out whether there were
-more, and says so in the result.
+reading, no attached databases, a size limit for each value and a time limit. The console
+adds the last safeguard, the cap on the number of rows: it fetches one row more than the cap
+to find out whether there were more, and says so in the result.
 
 Only one statement is accepted: the ``sqlite3`` driver refuses text with a second statement
 before running anything. The page also offers the queries of the
 :class:`~basket_analytics.storage.queries.QueryLibrary` as examples; they run on the same
 restricted connection.
 
-Every failure of the statement itself, whether rejected by the authorizer, stopped by the time
-limit, a syntax or binding error or a second statement, is raised as :class:`QueryError` with
-the driver's or SQLite's own message in it. No ``sqlite3`` exception leaves this module.
+Every failure of the statement itself, whether rejected by the authorizer, stopped by the
+time or size limit, a syntax or binding error or a second statement, is raised as
+:class:`QueryError` with the driver's or SQLite's own message in it. No ``sqlite3`` exception
+leaves this module.
 """
 
 import sqlite3
@@ -22,7 +23,7 @@ from contextlib import contextmanager
 
 from basket_analytics.exceptions import InvalidInputError, QueryError
 from basket_analytics.models import ConsoleResult, SqlValue
-from basket_analytics.storage.database import DatabaseManager
+from basket_analytics.storage.database import MAX_VALUE_BYTES, DatabaseManager
 from basket_analytics.storage.queries import QueryLibrary
 
 Parameters = Mapping[str, SqlValue] | Sequence[SqlValue]
@@ -55,6 +56,11 @@ def _describe(error: sqlite3.Error, timeout_secs: float) -> str:
     if code == sqlite3.SQLITE_AUTH:
         return (
             "The statement was rejected: only queries that read data are allowed "
+            f"(SQLite: {error})."
+        )
+    if code == sqlite3.SQLITE_TOOBIG:
+        return (
+            f"The query needs a value larger than the limit of {MAX_VALUE_BYTES:,} bytes "
             f"(SQLite: {error})."
         )
     if code == sqlite3.SQLITE_INTERRUPT:
@@ -101,7 +107,8 @@ class SqlConsole:
 
         Raises:
             QueryError: If the text holds no statement or more than one, if the statement does
-                anything but read, runs past the time limit, or fails in SQLite. The message
+                anything but read, runs past the time limit, needs a value larger than
+                ``MAX_VALUE_BYTES``, or fails in SQLite. The message
                 contains SQLite's (or the driver's) original text.
             StorageError: If the database does not exist yet or cannot be opened.
         """
