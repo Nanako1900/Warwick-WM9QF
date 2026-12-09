@@ -170,6 +170,10 @@ class DataCleaner:
     def parse_dates(self, frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Step 4: parse dates with the explicit format into an ISO ``basket_date`` column.
 
+        Like ``strptime``, the parser accepts day and month without zero padding
+        (``5-1-2015``). No plausibility range is enforced: any real calendar date matching
+        the format is accepted, for example ``01-01-1500``.
+
         Returns:
             The remaining rows and the quarantined rows (reason ``invalid_date``).
         """

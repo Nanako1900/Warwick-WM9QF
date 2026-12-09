@@ -133,6 +133,18 @@ def test_date_format_is_configurable():
     assert result.cleaned["basket_date"].tolist() == ["2015-01-05"]
 
 
+def test_dates_without_zero_padding_are_accepted():
+    result = clean(("1", "5-1-2015", "milk"))
+
+    assert result.cleaned["basket_date"].tolist() == ["2015-01-05"]
+
+
+def test_no_plausibility_range_is_enforced_on_dates():
+    result = clean(("1", "01-01-1500", "milk"))
+
+    assert result.cleaned["basket_date"].tolist() == ["1500-01-01"]
+
+
 def test_row_failing_two_checks_is_rejected_by_the_first():
     result = clean(("abc", "31-02-2015", "milk"))
 
@@ -323,3 +335,19 @@ def test_tiny_dirty_fixture_outputs(cleaner: DataCleaner, tiny_dirty_csv: Path):
     assert result.cleaned["basket_key"].nunique() == 5
     assert result.cleaned["member_id"].nunique() == 4
     assert result.cleaned["item_name"].nunique() == 7
+
+
+def test_blank_lines_are_not_rows_and_short_rows_are_quarantined(
+    cleaner: DataCleaner, tmp_path: Path
+):
+    path = tmp_path / "gaps.csv"
+    path.write_text(
+        "Member_number,Date,itemDescription\n1,05-01-2015,milk\n\n2,05-01-2015\n",
+        encoding="utf-8",
+    )
+
+    result = cleaner.clean(DataLoader().load(path).frame)
+
+    assert result.report.raw_rows == 2
+    assert records(result.rejected) == [("2", "05-01-2015", "", MISSING_VALUE)]
+    assert result.report.basket_lines == 1

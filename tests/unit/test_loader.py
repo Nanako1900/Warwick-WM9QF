@@ -148,3 +148,27 @@ def test_file_that_is_not_utf8_is_an_error(loader: DataLoader, tmp_path: Path):
 
     with pytest.raises(DataLoadError, match="UTF-8"):
         loader.load(path)
+
+
+def test_blank_and_whitespace_only_lines_are_skipped(loader: DataLoader, tmp_path: Path):
+    path = write_csv(tmp_path, HEADER + "1,05-01-2015,milk\n\n2,05-01-2015,bread\n   \n\t\n")
+
+    frame = loader.load(path).frame
+
+    assert len(frame) == 2
+    assert frame["itemDescription"].tolist() == ["milk", "bread"]
+
+
+def test_md5_and_rows_come_from_one_read(
+    loader: DataLoader, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Regression test (docs/bug_log.md, 2026-12-09): the loader once parsed the file and
+    # hashed it in two separate reads, so the digest could describe different bytes.
+    on_disk = write_csv(tmp_path, HEADER + "1,05-01-2015,milk\n")
+    snapshot = (HEADER + "2,12-01-2015,bread\n").encode("utf-8")
+    monkeypatch.setattr(Path, "read_bytes", lambda _self: snapshot)
+
+    loaded = loader.load(on_disk)
+
+    assert loaded.frame.iloc[0].tolist() == ["2", "12-01-2015", "bread"]
+    assert loaded.md5 == hashlib.md5(snapshot, usedforsecurity=False).hexdigest()

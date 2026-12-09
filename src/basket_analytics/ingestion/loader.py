@@ -76,6 +76,11 @@ class DataLoader:
     def load(self, path: Path) -> LoadedData:
         """Read a CSV file.
 
+        Lines that are empty or contain only whitespace are skipped by the CSV parser, so
+        they do not appear in the frame and are not counted as raw rows. A row with missing
+        trailing fields is kept, with empty strings in those fields; the cleaner then
+        quarantines it as a missing value.
+
         Args:
             path: The file to read.
 
