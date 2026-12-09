@@ -10,38 +10,75 @@ into a co-occurrence graph. Any association left in a shuffled graph comes only 
 popularity and basket sizes, not from customers' choices. Repeating this R times gives the
 distribution of each measure under pure chance.
 
-The result holds:
+The result (:class:`~basket_analytics.algorithms.validation_results.ValidationResult`) holds:
 
-- three global indicators (docs/04 §7.2) for the real data and for each shuffle, and the
-  percentile position of the real value among the shuffled ones;
+- three global indicators (docs/04 §7.2) and five basket-composition measures for the real data
+  and for each shuffle, with the percentile position of the real value among the shuffled ones;
 - for every pair that occurs in the real data, a z-score of its basket count against the
-  shuffled mean and standard deviation, and a flag for ``|z| < 2`` ("within chance", §7.4);
+  shuffled mean and standard deviation, classified against the nominal ``|z| >= 2`` and against
+  family-wise critical values (:mod:`basket_analytics.algorithms.familywise`) for two families:
+  all pairs that occur, and pairs sharing at least the threshold number of baskets;
 - the hypergeometric comparator of §7.3 for the real data and for the first few shuffles.
 
 One shuffle and rebuild costs O(n + sum of m squared) for n raw rows; R shuffles cost R times
-that, plus O(V squared) per hypergeometric comparison.
+that, plus O(R * E) time and memory for the family-wise thresholds and O(V squared) per
+hypergeometric comparison.
 """
 
-import math
 import random
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
-from functools import cached_property
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 
+from basket_analytics.algorithms.familywise import (
+    MIN_LEAVE_ONE_OUT_SHUFFLES,
+    FamilyThresholds,
+    ShuffleWeights,
+    z_score,
+)
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.algorithms.metrics import LiftMetric
-from basket_analytics.algorithms.significance import (
-    DEFAULT_ALPHA,
-    HypergeometricComparison,
-    hypergeometric_comparison,
+from basket_analytics.algorithms.significance import DEFAULT_ALPHA, hypergeometric_comparison
+from basket_analytics.algorithms.validation_results import (
+    LOWER_PERCENTILE,
+    UPPER_PERCENTILE,
+    Z_THRESHOLD,
+    BasketComposition,
+    GlobalIndicators,
+    IndicatorComparison,
+    PairDeviation,
+    SignificantCounts,
+    ValidationResult,
 )
-from basket_analytics.exceptions import InvalidInputError, RecordNotFoundError
+from basket_analytics.exceptions import InvalidInputError
+
+__all__ = [
+    "COMPOSITION_NAMES",
+    "INDICATOR_NAMES",
+    "LOWER_PERCENTILE",
+    "MIN_REPETITIONS",
+    "UPPER_PERCENTILE",
+    "Z_THRESHOLD",
+    "AssociationValidator",
+    "BasketComposition",
+    "GlobalIndicators",
+    "IndicatorComparison",
+    "PairDeviation",
+    "RawRow",
+    "SignificantCounts",
+    "ValidationResult",
+    "basket_composition",
+    "global_indicators",
+    "graph_from_rows",
+    "percentile_position",
+    "shuffle_items",
+    "z_score",
+]
 
 DEFAULT_REPETITIONS = 200
 """Number of shuffles R (docs/04 §7.1)."""
 
-MIN_REPETITIONS = 2
-"""A standard deviation needs at least two shuffles."""
+MIN_REPETITIONS = MIN_LEAVE_ONE_OUT_SHUFFLES
+"""The family-wise thresholds leave one shuffle out and still need a standard deviation."""
 
 DEFAULT_SEED = 20261209
 """Seed of the shuffles, so that a run can be repeated exactly."""
@@ -52,142 +89,25 @@ DEFAULT_INDICATOR_MIN_COUNT = 30
 DEFAULT_COMPARATOR_REPETITIONS = 5
 """Shuffles on which the hypergeometric comparator is also run (docs/04 §7.3 used 5)."""
 
-Z_THRESHOLD = 2.0
-"""A pair with ``|z|`` below this is "within chance". Conventional and chosen by hand (§7.4)."""
-
-LOWER_PERCENTILE = 2.5
-"""Lower edge of the band of shuffle percentiles counted as "within chance"."""
-
-UPPER_PERCENTILE = 97.5
-"""Upper edge of the band of shuffle percentiles counted as "within chance"."""
-
 PERCENT = 100.0
 
-PAIRS = "pairs"
-LIFT_ABOVE_ONE = "lift_above_one"
-MAX_LIFT = "max_lift"
-INDICATOR_NAMES = (PAIRS, LIFT_ABOVE_ONE, MAX_LIFT)
+INDICATOR_NAMES = ("pairs", "lift_above_one", "max_lift")
 """Names of the three global indicators, in the order they are reported."""
+
+COMPOSITION_NAMES = (
+    "distinct_lines",
+    "edge_weight",
+    "merged_duplicates",
+    "edges",
+    "frequent_pair_weight",
+)
+"""Names of the basket-composition measures, in the order they are reported."""
 
 RawRow = tuple[str, str]
 """One raw data row: ``(basket key, item name)``. Use the member number as the key for the
 member-level scope (FR-4.15)."""
 
 _LIFT = LiftMetric()
-
-
-@dataclass(frozen=True)
-class GlobalIndicators:
-    """The three global indicators of docs/04 §7.2 for one graph.
-
-    Attributes:
-        pairs: Pairs sharing at least the threshold number of baskets.
-        lift_above_one: How many of those pairs have a lift above 1.
-        max_lift: The largest lift among those pairs; 0.0 if there are none.
-    """
-
-    pairs: int
-    lift_above_one: int
-    max_lift: float
-
-
-@dataclass(frozen=True)
-class IndicatorComparison:
-    """One global indicator for the real data set against its shuffled distribution.
-
-    Attributes:
-        name: One of :data:`INDICATOR_NAMES`.
-        observed: Value for the real data.
-        shuffled: Value for each shuffle, in shuffle order.
-        percentile: Position of ``observed`` among ``shuffled``, from 0 to 100.
-    """
-
-    name: str
-    observed: float
-    shuffled: tuple[float, ...]
-    percentile: float
-
-    @property
-    def within_chance(self) -> bool:
-        """Whether the percentile is within :data:`LOWER_PERCENTILE` to :data:`UPPER_PERCENTILE`."""
-        return LOWER_PERCENTILE <= self.percentile <= UPPER_PERCENTILE
-
-
-@dataclass(frozen=True)
-class PairDeviation:
-    """How far one pair's basket count lies from its shuffled distribution (docs/04 §7.4).
-
-    Attributes:
-        first: The alphabetically earlier item.
-        second: The alphabetically later item.
-        observed: Baskets containing both items in the real data.
-        shuffled_mean: Mean of that count over the shuffles.
-        shuffled_sd: Sample standard deviation (n - 1) of that count over the shuffles.
-        z_score: ``(observed - shuffled_mean) / shuffled_sd``; see :func:`z_score`.
-    """
-
-    first: str
-    second: str
-    observed: int
-    shuffled_mean: float
-    shuffled_sd: float
-    z_score: float
-
-    @property
-    def within_chance(self) -> bool:
-        """Whether ``|z|`` is below :data:`Z_THRESHOLD`."""
-        return abs(self.z_score) < Z_THRESHOLD
-
-
-@dataclass(frozen=True)
-class SignificantCounts:
-    """How many pairs the hypergeometric comparator selected in one graph."""
-
-    positive: int
-    negative: int
-
-
-@dataclass(frozen=True)
-class ValidationResult:
-    """Everything one run of :class:`AssociationValidator` found.
-
-    Attributes:
-        repetitions: Number of shuffles (R).
-        seed: Seed of the shuffles.
-        min_pair_count: Threshold of the global indicators.
-        observed: Global indicators of the real data.
-        shuffled: Global indicators of each shuffle.
-        comparisons: The three indicators compared, in :data:`INDICATOR_NAMES` order.
-        pair_deviations: One entry per pair that occurs in the real data, in pair order.
-        comparator: Hypergeometric comparison of the real data.
-        shuffled_significant: Comparator counts for each of the first shuffles.
-    """
-
-    repetitions: int
-    seed: int
-    min_pair_count: int
-    observed: GlobalIndicators
-    shuffled: tuple[GlobalIndicators, ...]
-    comparisons: tuple[IndicatorComparison, ...]
-    pair_deviations: tuple[PairDeviation, ...]
-    comparator: HypergeometricComparison
-    shuffled_significant: tuple[SignificantCounts, ...]
-
-    def deviation(self, first: str, second: str) -> PairDeviation:
-        """Return the deviation of a pair, in either order.
-
-        Raises:
-            RecordNotFoundError: If the two items never share a basket in the real data.
-        """
-        pair = (first, second) if first < second else (second, first)
-        found = self._deviation_index.get(pair)
-        if found is None:
-            raise RecordNotFoundError(f"Items {first!r} and {second!r} never share a basket.")
-        return found
-
-    @cached_property
-    def _deviation_index(self) -> dict[tuple[str, str], PairDeviation]:
-        return {(d.first, d.second): d for d in self.pair_deviations}
 
 
 def shuffle_items(rows: Sequence[RawRow], rng: random.Random) -> list[RawRow]:
@@ -221,6 +141,21 @@ def global_indicators(graph: CooccurrenceGraph, min_pair_count: int) -> GlobalIn
     return GlobalIndicators(len(lifts), sum(lift > 1 for lift in lifts), max(lifts, default=0.0))
 
 
+def basket_composition(
+    graph: CooccurrenceGraph, raw_rows: int, min_pair_count: int
+) -> BasketComposition:
+    """Measure how ``raw_rows`` rows fell into the baskets and pairs of ``graph``; O(V + E)."""
+    distinct_lines = sum(graph.item_baskets(item) for item in graph)
+    weights = [edge.weight for edge in graph.edges()]
+    return BasketComposition(
+        distinct_lines=distinct_lines,
+        edge_weight=sum(weights),
+        merged_duplicates=raw_rows - distinct_lines,
+        edges=len(weights),
+        frequent_pair_weight=sum(weight for weight in weights if weight >= min_pair_count),
+    )
+
+
 def percentile_position(observed: float, shuffled: Sequence[float]) -> float:
     """Percentage of shuffled values below ``observed``, counting ties as half (0 to 100).
 
@@ -234,13 +169,14 @@ def percentile_position(observed: float, shuffled: Sequence[float]) -> float:
     return PERCENT * (below + ties / 2) / len(shuffled)
 
 
-def z_score(observed: int, mean: float, sd: float) -> float:
-    """``(observed - mean) / sd``; with ``sd == 0``, 0.0 if equal to the mean, else +/- infinity."""
-    if sd > 0:
-        return (observed - mean) / sd
-    if observed == mean:
-        return 0.0
-    return math.copysign(math.inf, observed - mean)
+@dataclass
+class _ShuffleRun:
+    """What the shuffles produced, collected while they run."""
+
+    indicators: list[GlobalIndicators] = field(default_factory=list[GlobalIndicators])
+    compositions: list[BasketComposition] = field(default_factory=list[BasketComposition])
+    significant: list[SignificantCounts] = field(default_factory=list[SignificantCounts])
+    weights: ShuffleWeights = field(default_factory=ShuffleWeights)
 
 
 class AssociationValidator:
@@ -259,7 +195,8 @@ class AssociationValidator:
         Args:
             repetitions: Number of shuffles R; at least :data:`MIN_REPETITIONS`.
             seed: Seed of the shuffles; the same seed and rows give the same result.
-            min_pair_count: Threshold of the global indicators; at least 1.
+            min_pair_count: Threshold of the global indicators and of the frequent-pair
+                family; at least 1.
             alpha: False discovery rate of the hypergeometric comparator.
             comparator_repetitions: Number of shuffles (the first ones) on which the comparator
                 also runs; 0 runs it on the real data only.
@@ -289,83 +226,77 @@ class AssociationValidator:
                 bought twice in a basket appears twice.
 
         Returns:
-            Indicators, comparisons, per-pair deviations and comparator results.
+            Indicators, composition, per-pair deviations, thresholds and comparator results.
         """
         observed_graph = graph_from_rows(rows)
-        weights = _PairWeights(observed_graph)
-        rng = random.Random(self._seed)  # noqa: S311 - a simulation, not cryptography
-        shuffled: list[GlobalIndicators] = []
-        significant: list[SignificantCounts] = []
-        for repetition in range(self._repetitions):
-            graph = graph_from_rows(shuffle_items(rows, rng))
-            shuffled.append(global_indicators(graph, self._min_pair_count))
-            weights.add(graph)
-            if repetition < self._comparator_repetitions:
-                comparison = hypergeometric_comparison(graph, self._alpha)
-                significant.append(
-                    SignificantCounts(comparison.positive_count, comparison.negative_count)
-                )
+        run = self._run_shuffles(rows)
+        all_pairs = run.weights.thresholds(1)
+        frequent_pairs = run.weights.thresholds(self._min_pair_count)
         observed = global_indicators(observed_graph, self._min_pair_count)
+        composition = basket_composition(observed_graph, len(rows), self._min_pair_count)
         return ValidationResult(
             repetitions=self._repetitions,
             seed=self._seed,
             min_pair_count=self._min_pair_count,
             observed=observed,
-            shuffled=tuple(shuffled),
-            comparisons=_compare(observed, shuffled),
-            pair_deviations=weights.deviations(),
+            shuffled=tuple(run.indicators),
+            comparisons=_compare(
+                observed.values(), [i.values() for i in run.indicators], INDICATOR_NAMES
+            ),
+            composition=_compare(
+                composition.values(), [c.values() for c in run.compositions], COMPOSITION_NAMES
+            ),
+            all_pairs=all_pairs,
+            frequent_pairs=frequent_pairs,
+            pair_deviations=_deviations(observed_graph, run.weights, all_pairs, frequent_pairs),
             comparator=hypergeometric_comparison(observed_graph, self._alpha),
-            shuffled_significant=tuple(significant),
+            shuffled_significant=tuple(run.significant),
         )
 
-
-_INDICATORS: tuple[tuple[str, Callable[[GlobalIndicators], float]], ...] = (
-    (PAIRS, lambda indicators: indicators.pairs),
-    (LIFT_ABOVE_ONE, lambda indicators: indicators.lift_above_one),
-    (MAX_LIFT, lambda indicators: indicators.max_lift),
-)
+    def _run_shuffles(self, rows: Sequence[RawRow]) -> _ShuffleRun:
+        """Shuffle, rebuild and measure R times from the seed."""
+        rng = random.Random(self._seed)  # noqa: S311 - a simulation, not cryptography
+        run = _ShuffleRun()
+        for repetition in range(self._repetitions):
+            graph = graph_from_rows(shuffle_items(rows, rng))
+            run.indicators.append(global_indicators(graph, self._min_pair_count))
+            run.compositions.append(basket_composition(graph, len(rows), self._min_pair_count))
+            run.weights.add(graph)
+            if repetition < self._comparator_repetitions:
+                comparison = hypergeometric_comparison(graph, self._alpha)
+                run.significant.append(
+                    SignificantCounts(comparison.positive_count, comparison.negative_count)
+                )
+        return run
 
 
 def _compare(
-    observed: GlobalIndicators, shuffled: Sequence[GlobalIndicators]
+    observed: tuple[float, ...], shuffled: Sequence[tuple[float, ...]], names: Sequence[str]
 ) -> tuple[IndicatorComparison, ...]:
+    """Compare each measure, given as parallel tuples of values in ``names`` order."""
     comparisons: list[IndicatorComparison] = []
-    for name, value_of in _INDICATORS:
-        values = tuple(value_of(indicators) for indicators in shuffled)
-        observed_value = value_of(observed)
-        percentile = percentile_position(observed_value, values)
-        comparisons.append(IndicatorComparison(name, observed_value, values, percentile))
+    for position, name in enumerate(names):
+        values = tuple(measures[position] for measures in shuffled)
+        percentile = percentile_position(observed[position], values)
+        comparisons.append(IndicatorComparison(name, observed[position], values, percentile))
     return tuple(comparisons)
 
 
-class _PairWeights:
-    """Running sums of each real pair's basket count over the shuffles."""
-
-    def __init__(self, observed: CooccurrenceGraph) -> None:
-        self._pairs = sorted((edge.first, edge.second, edge.weight) for edge in observed.edges())
-        self._sums = [0] * len(self._pairs)
-        self._squares = [0] * len(self._pairs)
-        self._count = 0
-
-    def add(self, graph: CooccurrenceGraph) -> None:
-        """Record the pairs' basket counts in one shuffled graph."""
-        self._count += 1
-        for index, (first, second, _) in enumerate(self._pairs):
-            weight = graph.weight(first, second)
-            self._sums[index] += weight
-            self._squares[index] += weight * weight
-
-    def deviations(self) -> tuple[PairDeviation, ...]:
-        """Mean, sample standard deviation and z-score of every pair (needs two shuffles)."""
-        count = self._count
-        result: list[PairDeviation] = []
-        for (first, second, observed), total, squares in zip(
-            self._pairs, self._sums, self._squares, strict=True
-        ):
-            mean = total / count
-            # count * squares - total**2 is an exact non-negative integer (Cauchy-Schwarz).
-            sd = math.sqrt((count * squares - total * total) / (count * (count - 1)))
-            result.append(
-                PairDeviation(first, second, observed, mean, sd, z_score(observed, mean, sd))
+def _deviations(
+    observed: CooccurrenceGraph,
+    weights: ShuffleWeights,
+    all_pairs: FamilyThresholds,
+    frequent_pairs: FamilyThresholds,
+) -> tuple[PairDeviation, ...]:
+    """Z-score and states of every pair that occurs in the real data, in pair order."""
+    result: list[PairDeviation] = []
+    for edge in sorted(observed.edges(), key=lambda edge: (edge.first, edge.second)):
+        mean, sd = weights.statistics(edge.first, edge.second)
+        z = z_score(edge.weight, mean, sd)
+        frequent = frequent_pairs.state(z) if edge.weight >= frequent_pairs.min_count else None
+        result.append(
+            PairDeviation(
+                edge.first, edge.second, edge.weight, mean, sd, z, all_pairs.state(z), frequent
             )
-        return tuple(result)
+        )
+    return tuple(result)
