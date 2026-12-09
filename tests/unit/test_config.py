@@ -165,7 +165,7 @@ def test_fractional_timeout_is_accepted(tmp_path: Path):
 def test_missing_file_raises_config_error_with_path(tmp_path: Path):
     missing = tmp_path / "nope.toml"
 
-    with pytest.raises(ConfigError, match="nope.toml"):
+    with pytest.raises(ConfigError, match=r"nope\.toml"):
         AppConfig.from_file(missing)
 
 
@@ -182,9 +182,7 @@ def test_locate_prefers_explicit_path(tmp_path: Path, monkeypatch: pytest.Monkey
     assert locate_config(explicit) == explicit
 
 
-def test_locate_falls_back_to_environment_variable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_locate_falls_back_to_environment_variable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from_env = tmp_path / "from_env.toml"
     monkeypatch.setenv(CONFIG_ENV_VAR, str(from_env))
     monkeypatch.chdir(tmp_path)
@@ -214,3 +212,10 @@ def test_load_uses_lookup_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     assert AppConfig.load().source == env_config
     assert AppConfig.load(write_config(tmp_path)).source == tmp_path / "config.toml"
+
+
+def test_section_that_is_not_a_table_is_rejected(tmp_path: Path):
+    text = 'ui = "compact"\n' + VALID_CONFIG.split("[ui]", maxsplit=1)[0]
+
+    with pytest.raises(ConfigError, match=r"'ui' .* must be a table"):
+        AppConfig.from_file(write_config(tmp_path, text))

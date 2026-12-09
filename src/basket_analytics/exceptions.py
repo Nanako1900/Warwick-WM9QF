@@ -1,0 +1,57 @@
+"""Domain exception hierarchy.
+
+Every error the system raises on purpose derives from :class:`BasketSystemError`, so the
+presentation layer can catch that one type, show a readable message and log the traceback.
+Lower layers translate library exceptions (``OSError``, ``sqlite3.Error``, pandas parser
+errors) into these types at their boundary.
+"""
+
+from collections.abc import Sequence
+
+
+class BasketSystemError(Exception):
+    """Base class for all errors raised deliberately by the basket analytics system."""
+
+
+class ConfigError(BasketSystemError):
+    """The configuration file is missing, malformed or lacks a required setting."""
+
+
+class DataLoadError(BasketSystemError):
+    """The source data file cannot be read or parsed."""
+
+
+class MissingColumnsError(DataLoadError):
+    """The source data lacks one or more required columns."""
+
+    def __init__(self, missing: Sequence[str], source: str = "") -> None:
+        """Create the error.
+
+        Args:
+            missing: Names of the required columns that were not found.
+            source: Optional description of where the data came from, such as a file path.
+        """
+        self.missing: tuple[str, ...] = tuple(missing)
+        location = f" in {source}" if source else ""
+        names = ", ".join(repr(name) for name in self.missing)
+        super().__init__(f"Missing required column(s){location}: {names}")
+
+
+class InvalidInputError(BasketSystemError):
+    """A value supplied by the user is not valid."""
+
+
+class RecordNotFoundError(BasketSystemError):
+    """The requested record does not exist."""
+
+
+class RecordConflictError(BasketSystemError):
+    """A write would violate a uniqueness or foreign-key constraint."""
+
+
+class QueryError(BasketSystemError):
+    """A SQL statement was rejected, timed out or failed to execute."""
+
+
+class ExportError(BasketSystemError):
+    """Results could not be written to the requested destination."""

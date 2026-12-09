@@ -1,0 +1,133 @@
+"""Immutable domain objects shared by every layer.
+
+All classes are frozen dataclasses and depend only on the standard library, so they can be
+used by the data layer, the services and the pure-Python algorithms alike.
+"""
+
+from dataclasses import dataclass
+from datetime import date
+
+
+@dataclass(frozen=True)
+class BasketLine:
+    """One item in one basket, with its quantity (mirrors the ``v_basket_lines`` view)."""
+
+    basket_id: int
+    basket_key: str
+    member_id: int
+    basket_date: date
+    item_id: int
+    item_name: str
+    quantity: int
+
+
+@dataclass(frozen=True)
+class Basket:
+    """Everything one member bought on one day."""
+
+    basket_id: int
+    member_id: int
+    basket_date: date
+    lines: tuple[BasketLine, ...]
+
+
+@dataclass(frozen=True)
+class BasketFilter:
+    """Search criteria for basket lines; ``None`` means "do not filter on this field".
+
+    The semantics of each field are defined in docs/03 §6. All criteria are combined with
+    logical AND.
+    """
+
+    member_id: int | None = None
+    item_contains: str | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    year: int | None = None
+    month: int | None = None
+    min_size: int | None = None
+    max_size: int | None = None
+    min_item_baskets: int | None = None
+
+
+@dataclass(frozen=True)
+class StepRowCount:
+    """Row counts before and after one cleaning step."""
+
+    step: str
+    rows_before: int
+    rows_after: int
+
+
+@dataclass(frozen=True)
+class CleaningReport:
+    """What the cleaning pipeline found and changed.
+
+    Attributes:
+        raw_rows: Rows in the input, before any step.
+        basket_lines: Rows in the cleaned output (one per basket and item).
+        steps: Row counts before and after each step, in execution order.
+        missing_values: Rows quarantined because a required value was empty.
+        invalid_members: Rows quarantined because the member number was not a positive integer.
+        invalid_dates: Rows quarantined because the date did not match the expected format.
+        duplicate_groups: (member, date, item) groups that occurred more than once.
+        merged_duplicates: Rows removed by merging duplicates into a quantity.
+        normalised_names: ``(original, normalised)`` pairs for every item name that changed.
+        quantity_distribution: ``(quantity, basket_lines)`` pairs in ascending quantity order.
+    """
+
+    raw_rows: int
+    basket_lines: int
+    steps: tuple[StepRowCount, ...]
+    missing_values: int
+    invalid_members: int
+    invalid_dates: int
+    duplicate_groups: int
+    merged_duplicates: int
+    normalised_names: tuple[tuple[str, str], ...]
+    quantity_distribution: tuple[tuple[int, int], ...]
+
+    @property
+    def rejected_rows(self) -> int:
+        """Total number of quarantined rows."""
+        return self.missing_values + self.invalid_members + self.invalid_dates
+
+    @property
+    def units(self) -> int:
+        """Total quantity across all cleaned lines (equals the accepted raw rows)."""
+        return sum(quantity * lines for quantity, lines in self.quantity_distribution)
+
+    @property
+    def normalised_name_count(self) -> int:
+        """Number of distinct item names that normalisation changed."""
+        return len(self.normalised_names)
+
+
+@dataclass(frozen=True)
+class DatasetSummary:
+    """Headline figures for the stored dataset."""
+
+    units: int
+    basket_lines: int
+    members: int
+    items: int
+    baskets: int
+    first_date: date | None
+    last_date: date | None
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    """An item suggested alongside another one.
+
+    Attributes:
+        item: Name of the recommended item.
+        together: Number of baskets containing both items.
+        confidence: ``together`` divided by the number of baskets containing the query item.
+        lift: Observed co-occurrence relative to what independence would predict.
+    """
+
+    item: str
+    together: int
+    confidence: float
+    lift: float
