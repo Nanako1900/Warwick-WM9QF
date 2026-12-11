@@ -21,9 +21,11 @@ EXPECTED = {
     "browser.gatherUsageStats": False,
     "server.address": "localhost",
     "server.showEmailPrompt": False,
+    "client.toolbarMode": "viewer",
 }
 """A light theme for the screenshots, no usage statistics, no email prompt on the first run,
-and a server reachable from this computer only, since the Manage page changes data."""
+a server reachable from this computer only, since the Manage page changes data, and no
+developer options (such as the Deploy button) in the toolbar."""
 
 
 @pytest.fixture

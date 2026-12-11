@@ -90,7 +90,7 @@ def test_ui_02_an_invalid_date_is_explained_and_nothing_is_added(
     ]
     assert store(config).count_lines(BasketFilter()) == 11
     log = log_text(config)
-    assert "operation=add_line" in log
+    assert "| WARNING | operation=add_line" in log  # refused input, not a fault of the system
     assert "result=failure" in log
     assert "Traceback" in log  # in the file only; the page shows one line
 

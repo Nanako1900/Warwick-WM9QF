@@ -136,7 +136,7 @@ def test_ui_02_load_shows_the_report_counts_and_import(config: AppConfig, open_p
         re.match(r"Loaded, cleaned and stored in \d+\.\d\d seconds\. ", caption)
         for caption in texts(app.caption)
     )
-    counts = app.dataframe[-2].value
+    counts = app.dataframe[-3].value  # then the two tables of recent imports
     assert dict(zip(counts["table"], counts["rows"], strict=True)) == {
         "members": 3,
         "items": 5,
@@ -144,7 +144,8 @@ def test_ui_02_load_shows_the_report_counts_and_import(config: AppConfig, open_p
         "basket_items": 11,
         "import_runs": 1,
     }
-    assert app.dataframe[-1].value["source_file"].tolist() == ["tiny_clean.csv"]
+    assert app.dataframe[-2].value["source_file"].tolist() == ["tiny_clean.csv"]
+    assert app.dataframe[-1].value["basket_lines"].tolist() == [11]
     assert "Cleaning report of the last load" in texts(app.subheader)
     assert re.search(
         r"operation=load_dataset .*\| result=success \| .* in \d+\.\d\d seconds\.$",

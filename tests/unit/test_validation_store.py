@@ -136,6 +136,19 @@ def test_a_rebuilt_database_makes_the_result_stale(stored: StoredValidation):
     assert not stored.is_current(rebuilt)
 
 
+def test_a_result_for_another_database_is_told_apart_from_changed_data(
+    store: ValidationStore, stored: StoredValidation
+):
+    store.save(stored)
+    version = stored.data_version
+    other_database = DataVersion("another-instance", version.data_version)
+    changed_data = DataVersion(version.instance_id, version.data_version + 1)
+
+    assert store.state(other_database) is SavedState.OTHER_DATABASE
+    assert store.state(changed_data) is SavedState.STALE
+    assert store.load_current(other_database) is None
+
+
 def test_nothing_saved_loads_as_none(store: ValidationStore, stored: StoredValidation):
     assert store.load(Scope.BASKET) is None
     assert store.load_current(stored.data_version) is None

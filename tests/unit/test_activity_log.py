@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 
 from basket_analytics.activity_log import ActivityLogger, read_recent_records
-from basket_analytics.exceptions import ConfigError, DataLoadError, InvalidInputError
+from basket_analytics.exceptions import (
+    BasketSystemError,
+    ConfigError,
+    DataLoadError,
+    InvalidInputError,
+    RecordConflictError,
+    RecordNotFoundError,
+    StorageError,
+)
 
 
 @pytest.fixture
@@ -86,6 +94,26 @@ def test_paths_under_the_working_directory_are_written_relative_to_it(
         "DataLoadError: Cannot read data/basket.csv",
         "Wrote data/basket.csv",
     ]
+
+
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (InvalidInputError("Date must be a real calendar date"), "WARNING"),
+        (RecordNotFoundError("Basket 99 does not exist."), "WARNING"),
+        (RecordConflictError("An item called 'jam' already exists."), "WARNING"),
+        (DataLoadError("Cannot read data.csv"), "ERROR"),
+        (StorageError("The database is locked."), "ERROR"),
+    ],
+)
+def test_a_refused_request_is_a_warning_and_a_failure_of_the_system_an_error(
+    activity_logger: ActivityLogger, log_file: Path, error: BasketSystemError, level: str
+):
+    activity_logger.record_failure("operation", error, {})
+
+    [record] = read_recent_records(log_file, 1)
+    assert (record.level, record.result) == (level, "failure")
+    assert "Traceback" not in record.detail
 
 
 def test_long_parameter_summary_is_truncated(activity_logger: ActivityLogger, log_file: Path):

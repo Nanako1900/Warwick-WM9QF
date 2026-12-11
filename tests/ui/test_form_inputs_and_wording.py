@@ -8,6 +8,7 @@ import pytest
 from basket_analytics.algorithms.familywise import AdjustedPValues
 from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
+from basket_analytics.analytics.validation_store import SavedState
 from basket_analytics.exceptions import InvalidInputError
 from basket_analytics.models import Basket, BasketFilter, BasketLine, ConsoleResult
 from basket_analytics.storage.database import DatabaseManager
@@ -155,15 +156,36 @@ def test_empty_recommendations_name_the_threshold_and_the_scope():
     assert "Lower the minimum co-occurrence" in message
 
 
-def test_reach_counts_give_the_total_and_every_step_including_empty_ones():
+def test_reach_counts_give_the_share_of_linked_items_and_every_step_including_empty_ones():
     hops = {"bread": 0, "milk": 1, "butter": 1, "jam": 2}
 
-    assert wording.reach_counts(hops, 3) == (
-        "3 items within 3 steps. Step 1: 2 items; step 2: 1 item; step 3: 0 items."
+    assert wording.reach_counts(hops, 3, 4) == (
+        "3 of the 4 other items with a link at this minimum are within 3 steps. "
+        "Step 1: 2 items; step 2: 1 item; step 3: 0 items."
     )
-    assert wording.reach_counts({"jam": 0, "milk": 1}, 1) == (
-        "1 item within 1 step. Step 1: 1 item."
+    assert wording.reach_counts({"jam": 0, "milk": 1}, 1, 1) == (
+        "1 of the 1 other item with a link at this minimum is within 1 step. Step 1: 1 item."
     )
+
+
+def test_reach_guidance_holds_for_any_item_and_any_data():
+    guidance = wording.REACH_GUIDANCE
+
+    assert not any(character.isdigit() for character in guidance)
+    assert "sausage" not in guidance
+    assert "never reached" in guidance
+
+
+def test_the_legend_gives_the_full_wording_of_the_short_verdicts():
+    assert "borderline (not robust to the number of shuffles)" in wording.ADJUSTED_P_NOTE
+
+
+def test_every_saved_state_is_explained_and_another_database_is_named():
+    texts = {state: wording.validation_state_text(state) for state in SavedState}
+
+    assert "another database" in texts[SavedState.OTHER_DATABASE]
+    assert "changed" in texts[SavedState.STALE]
+    assert "another database" not in texts[SavedState.STALE]
 
 
 def test_empty_reach_names_the_minimum_and_the_scope():

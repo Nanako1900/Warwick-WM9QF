@@ -90,6 +90,9 @@ def test_cli_02_benchmark_prints_four_tables_and_writes_the_evidence(
     settings_line = out.splitlines()[0]
     for expected in ["1, 2", "k = 3", "seed 5"]:
         assert expected in settings_line
+    # The scales multiply the number of baskets; the basket sizes stay those of the real data.
+    assert "with 1, 2 times as many baskets as the real data" in settings_line
+    assert "times the real basket sizes" not in out
     for title in TITLES:
         assert any(line == title for line in out.splitlines()), title
     assert "Wrote 7 files:" in out
@@ -154,8 +157,9 @@ def test_benchmark_csv_files_hold_every_measurement(
     for row in lookups[1:]:
         speed_up = float(row[5]) / float(row[4])
         assert float(row[6]) == pytest.approx(speed_up)
-        assert "INDEX" in row[7]
+        assert row[7].startswith(("SEARCH", "SCAN"))  # the planner's choice on tiny data
         assert row[8].startswith("SCAN")
+        assert "INDEX" not in row[8]
     pairs = read_csv(tmp_path / SQL / "benchmark_pairs.csv")
     assert pairs[0] == PAIR_COLUMNS
     assert [row[:3] + row[-1:] for row in pairs[1:]] == [
@@ -179,6 +183,8 @@ def test_benchmark_summary_holds_the_tables_and_the_plans_at_scale_one(
         assert f"## {title}" in markdown
     assert "| scale | baskets | weight_updates | ms |" in markdown
     assert "independent of each other given the basket size" in markdown
+    assert "s times as many baskets of each size as the real data" in markdown
+    assert "times the real basket sizes" not in markdown
     evidence = markdown[markdown.index("## SQL and query plans at scale 1") :]
     # Each lookup with and without its index, then Q08: the exact SQL that was timed, each
     # followed by its plan.

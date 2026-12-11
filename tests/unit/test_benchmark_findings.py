@@ -116,7 +116,16 @@ def test_heap_faster_from_a_middle_count_with_the_ratios_at_the_largest():
     assert top_k_finding(rows) == (
         "The bounded heap was faster than the full sort from n = 100 candidates upwards, but "
         "not at n = 10; at n = 1,000 the sort took 4.0 times as long as the heap and its peak "
-        "memory was 250.0 times as large (100,000 bytes against 400)."
+        "memory was 250 times as large (100,000 bytes against 400)."
+    )
+
+
+def test_ratios_of_100_and_more_have_no_decimals():
+    rows = [top_k(1_000_000, 0.1, 0.54, 392, 103_885_192)]
+
+    assert top_k_finding(rows).endswith(
+        "the sort took 5.4 times as long as the heap and its peak memory was 265,013 times as "
+        "large (103,885,192 bytes against 392)."
     )
 
 

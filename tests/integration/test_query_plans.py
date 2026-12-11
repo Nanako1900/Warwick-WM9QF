@@ -1,4 +1,4 @@
-"""Retrieval by member, date and item uses an index on the real data (FR-3.8).
+"""Retrieval by member, date and item uses an index on the real data (FR-3.8, FR-3.14).
 
 The plans are taken for the exact statement ``find_lines`` runs, on the real dataset after
 the ``ANALYZE`` that ``replace_all`` performs. ``find_lines`` reads the
@@ -14,6 +14,7 @@ import pytest
 from basket_analytics.models import BasketFilter
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.reader import find_lines_query
+from basket_analytics.storage.sql_benchmark import SqlBenchmark
 
 pytestmark = pytest.mark.golden
 
@@ -67,3 +68,23 @@ def test_db_05_retrieval_searches_instead_of_scanning(
         access for access in accesses if access[1] in TRANSACTION_TABLES and access[0] == "SEARCH"
     ], plan
     assert any(index in detail for detail in plan), plan
+
+
+@pytest.mark.parametrize(
+    ("lookup", "index"),
+    [
+        ("member", "sqlite_autoindex_baskets_1"),
+        ("date range", "idx_baskets_date"),
+        ("item", "idx_basket_items_item"),
+    ],
+)
+def test_the_benchmark_lookups_search_their_index_on_the_real_data(
+    real_db: DatabaseManager, lookup: str, index: str
+):
+    # The same lookups on the tiny fixture may scan instead, depending on the SQLite version;
+    # on the real data both 3.50 and 3.53 search the index.
+    [timing] = [t for t in SqlBenchmark(real_db, repeats=1).time_lookups() if t.lookup == lookup]
+
+    assert timing.indexed_plan.startswith("SEARCH"), timing.indexed_plan
+    assert index in timing.indexed_plan.split("; ")[0], timing.indexed_plan
+    assert timing.unindexed_plan.startswith("SCAN"), timing.unindexed_plan

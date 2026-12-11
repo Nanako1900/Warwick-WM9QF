@@ -51,7 +51,10 @@ def test_reach_opens_with_two_steps_over_the_configured_minimum(
     assert app.number_input(key=MIN_WEIGHT).value == config.analytics.bfs_min_weight
     assert reach_table(app) == FROM_BREAD
     captions = texts(app.caption)
-    assert "4 items within 2 steps. Step 1: 4 items; step 2: 0 items." in captions
+    assert (
+        "4 of the 4 other items with a link at this minimum are within 2 steps. "
+        "Step 1: 4 items; step 2: 0 items."
+    ) in captions
     assert wording.REACH_GUIDANCE in captions
 
 
@@ -77,11 +80,16 @@ def test_more_steps_reach_items_one_link_further(open_page: OpenPage):
 
     app.number_input(key=STEPS).set_value(1).run()
     assert reach_table(app) == [["bread", 1], ["milk", 1]]
-    assert "2 items within 1 step. Step 1: 2 items." in texts(app.caption)
+    assert (
+        "2 of the 4 other items with a link at this minimum are within 1 step. Step 1: 2 items."
+    ) in texts(app.caption)
 
     app.number_input(key=STEPS).set_value(2).run()
     assert reach_table(app) == [["bread", 1], ["milk", 1], ["butter", 2], ["jam", 2]]
-    assert "4 items within 2 steps. Step 1: 2 items; step 2: 2 items." in texts(app.caption)
+    assert (
+        "4 of the 4 other items with a link at this minimum are within 2 steps. "
+        "Step 1: 2 items; step 2: 2 items."
+    ) in texts(app.caption)
 
 
 @pytest.mark.usefixtures("loaded")
@@ -91,6 +99,11 @@ def test_a_higher_minimum_follows_only_the_stronger_links(open_page: OpenPage):
     app.number_input(key=MIN_WEIGHT).set_value(2).run()
 
     assert reach_table(app) == [["butter", 1], ["milk", 1]]
+    # At 2 shared baskets only bread, butter and milk have a link: two others for bread.
+    assert (
+        "2 of the 2 other items with a link at this minimum are within 2 steps. "
+        "Step 1: 2 items; step 2: 0 items."
+    ) in texts(app.caption)
 
 
 @pytest.mark.usefixtures("loaded")

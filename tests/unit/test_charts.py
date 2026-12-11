@@ -370,10 +370,13 @@ def test_save_all_writes_every_chart_with_stable_names(
         assert_png(path)
 
 
-def test_save_all_without_validation_still_writes_ch7(
+def test_save_all_without_validation_leaves_ch7_alone(
     empty_service: VisualisationService, tmp_path: Path
 ):
-    assert_png(empty_service.save_all(tmp_path)["CH-7"])
+    (earlier := tmp_path / CHART_FILES["CH-7"]).write_bytes(b"an earlier CH-7")
+    written = empty_service.save_all(tmp_path)
+    assert list(written) == [chart for chart in CHART_FILES if chart != "CH-7"]
+    assert earlier.read_bytes() == b"an earlier CH-7"
 
 
 # ---------------------------------------------------------------------- layout helpers

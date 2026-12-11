@@ -67,6 +67,20 @@ def test_library_holds_q01_to_q14_in_order():
         assert query.sql.strip()
 
 
+def test_the_requirement_ids_are_kept_apart_from_the_purpose():
+    library = QueryLibrary()
+
+    for query in library:
+        assert "FR-" not in query.purpose
+        assert "requirements" not in query.purpose
+        assert query.requirement
+    assert library.get("Q05").traced_purpose == (
+        "Baskets in each month and the change from the previous month, using LAG (FR-4.4)."
+    )
+    assert library.get("Q12").traced_purpose.endswith("(FR-4.3, FR-4.12).")
+    assert library.get("Q11").traced_purpose.endswith("using RANK() (beyond the requirements).")
+
+
 @pytest.mark.parametrize("query_id", QUERY_IDS)
 def test_declared_parameters_match_the_placeholders(query_id: str):
     query = QueryLibrary().get(query_id)
@@ -85,7 +99,7 @@ def test_unknown_query_id_is_rejected():
 
 
 def test_bind_requires_exactly_the_declared_parameters():
-    query = NamedQuery("QX", "Title", "Purpose", "SELECT :a, :b", ("a", "b"))
+    query = NamedQuery("QX", "Title", "Purpose", "SELECT :a, :b", ("a", "b"), requirement="FR-0")
 
     assert query.bind({"a": 1, "b": "two"}) == {"a": 1, "b": "two"}
     with pytest.raises(InvalidInputError, match=r"missing.*'b'"):
@@ -95,7 +109,7 @@ def test_bind_requires_exactly_the_declared_parameters():
 
 
 def test_bind_without_parameters_accepts_none():
-    query = NamedQuery("QX", "Title", "Purpose", "SELECT 1")
+    query = NamedQuery("QX", "Title", "Purpose", "SELECT 1", requirement="FR-0")
 
     assert query.bind(None) == {}
 

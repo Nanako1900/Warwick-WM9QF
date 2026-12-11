@@ -121,6 +121,13 @@ def test_related_within(service: AlgorithmService):
         service.related_within("eggs", -1)
 
 
+def test_linked_items_counts_the_items_with_a_link_at_the_minimum(service: AlgorithmService):
+    assert service.linked_items(1) == 5
+    assert service.linked_items(2) == 3  # bread, butter and milk
+    assert service.linked_items(4) == 0
+    assert service.linked_items(1, Scope.MEMBER) == 5
+
+
 def test_member_scope(service: AlgorithmService):
     # Members 1 and 2 both bought bread, butter and milk; eggs appears with member 1 only.
     assert service.top_pairs(3, scope=Scope.MEMBER) == [

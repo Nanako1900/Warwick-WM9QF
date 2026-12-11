@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from basket_analytics.activity_log import ActivityRecord
+from basket_analytics.algorithms.familywise import AdjustedPVerdict
 from basket_analytics.algorithms.graph import Edge
 from basket_analytics.algorithms.recommend import HubItem, ItemTriple
 from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
@@ -127,16 +128,27 @@ def test_import_and_cleaning_tables():
         quantity_distribution=((1, 10), (2, 1)),
     )
 
-    runs = frames.import_runs_frame([ImportRun(1, info)])
+    sources = frames.import_sources_frame([ImportRun(1, info)])
+    counts = frames.import_counts_frame([ImportRun(1, info)])
     summary = frames.cleaning_summary_frame(report)
 
-    assert runs.iloc[0]["imported_at_utc"] == "2026-12-09 10:30:00"
+    assert sources.values.tolist() == [[1, "2026-12-09 10:30:00", "tiny.csv", "0" * 32]]
+    assert list(sources.columns) == ["run_id", "imported_at_utc", "source_file", "source_md5"]
+    assert counts.values.tolist() == [[1, 12, 0, 1, 11]]
+    assert list(counts.columns) == [
+        "run_id",
+        "raw_rows",
+        "rejected_rows",
+        "merged_duplicates",
+        "basket_lines",
+    ]
     assert (
         dict(zip(summary["figure"], summary["value"], strict=True))["Units (sum of quantity)"] == 12
     )
     assert frames.cleaning_steps_frame(report).values.tolist() == [["merge duplicates", 12, 11]]
     assert frames.quantity_frame(report).values.tolist() == [[1, 10], [2, 1]]
-    assert frames.normalised_names_frame(report).values.tolist() == [[" Bread ", "bread"]]
+    # Quoted as on the command line, so leading and trailing spaces can be seen.
+    assert frames.normalised_names_frame(report).values.tolist() == [["' Bread '", "'bread'"]]
     assert frames.table_counts_frame({"items": 5}).values.tolist() == [["items", 5]]
 
 
@@ -153,6 +165,71 @@ def test_console_frame_keeps_duplicated_column_names_apart():
 
     assert list(table.columns) == ["n", "n (2)", "x"]
     assert table.iloc[0, 1] == 2
+
+
+def test_console_frame_keeps_whole_numbers_whole_in_a_column_with_nulls():
+    table = frames.console_frame(QueryResult(("month", "change"), (("a", None), ("b", -42))))
+
+    assert table["change"].tolist() == [None, -42]
+    assert isinstance(table["change"].tolist()[1], int)
+
+
+def test_columns_with_nulls_become_text_with_null_and_the_command_line_formats():
+    table = pd.DataFrame(
+        {
+            "month": ["2014-01", "2014-02"],
+            "change": pd.Series([None, -1042], dtype=object),  # as console_frame builds it
+            "member_id": pd.Series([None, 1042], dtype=object),
+            "lift": [None, 1.44661],
+            "z_score": [None, 4.1612],
+            "baskets": [665, 1623],
+        }
+    )
+
+    shown, numeric = frames.with_visible_nulls(table, {"z_score": "%.2f"})
+
+    assert shown["change"].tolist() == ["NULL", "-1,042"]
+    assert shown["member_id"].tolist() == ["NULL", "1042"]
+    assert shown["lift"].tolist() == ["NULL", "1.4466"]
+    assert shown["z_score"].tolist() == ["NULL", "4.16"]
+    assert shown["baskets"].tolist() == [665, 1623]  # no null: left as numbers
+    assert shown["month"].tolist() == ["2014-01", "2014-02"]
+    assert numeric == ["change", "member_id", "lift", "z_score"]
+    assert table["change"].isna().tolist() == [True, False]  # the input is not changed
+
+
+def test_a_table_without_nulls_is_returned_as_it_is():
+    table = pd.DataFrame({"item": ["jam"], "units": [3]})
+
+    shown, numeric = frames.with_visible_nulls(table, {})
+
+    assert shown is table
+    assert numeric == []
+
+
+def test_text_columns_are_given_a_width_that_fits_their_longest_text():
+    # Streamlit sizes a text column by measuring a sample of its cells and cut "not above
+    # independence" to "not above independen"; an explicit width keeps the whole text.
+    table = pd.DataFrame(
+        {
+            "lift_reading": ["above independence", "not above independence"],
+            "lift": [1.2, 0.9],
+            "verdict": ["borderline", "within chance"],
+            "detail": ["x" * 100, "y"],
+        }
+    )
+
+    widths = frames.text_column_widths(table)
+
+    assert widths == {"lift_reading": 22 * 8 + 24, "verdict": 13 * 8 + 24, "detail": 500}
+
+
+def test_verdicts_are_short_in_the_table():
+    assert [frames.verdict_label(verdict) for verdict in AdjustedPVerdict] == [
+        "beyond chance",
+        "borderline",
+        "within chance",
+    ]
 
 
 def test_indicator_and_record_frames(repository: BasketRepository):

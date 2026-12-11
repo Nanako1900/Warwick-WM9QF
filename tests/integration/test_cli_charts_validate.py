@@ -28,6 +28,7 @@ pair_threshold = 2
 """
 ALGORITHMS = Path("evidence") / "algorithms"
 CHARTS = Path("evidence") / "charts"
+WITHOUT_CH7 = {name for chart, name in CHART_FILES.items() if chart != "CH-7"}
 
 
 def validated_config(directory: Path, raw_csv: Path) -> Path:
@@ -110,7 +111,7 @@ def test_validate_is_recorded_in_the_activity_log(tmp_path: Path, tiny_clean_csv
     assert "result=success" in log
 
 
-def test_cli_01_charts_saves_every_chart_and_says_validate_is_missing(
+def test_cli_01_charts_without_a_validation_saves_ch1_to_ch6_and_says_why(
     tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
 ):
     config = ingested_config(tmp_path, tiny_clean_csv)
@@ -120,13 +121,16 @@ def test_cli_01_charts_saves_every_chart_and_says_validate_is_missing(
 
     out = capsys.readouterr().out
     assert exit_code == 0
-    assert {path.name for path in (tmp_path / CHARTS).iterdir()} == set(CHART_FILES.values())
+    assert {path.name for path in (tmp_path / CHARTS).iterdir()} == WITHOUT_CH7
     assert all(path.stat().st_size > 0 for path in (tmp_path / CHARTS).iterdir())
-    assert "Saved 7 charts to" in out
-    assert "no validation result has been saved yet" in out
+    assert "Saved 6 charts to" in out
+    assert (
+        "CH-7 was not drawn: no validation result has been saved. Run `validate` first, "
+        "then `charts`."
+    ) in out
 
 
-def test_charts_use_a_current_validation_and_notice_a_stale_one(
+def test_charts_use_a_current_validation(
     tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
 ):
     config = validated_config(tmp_path, tiny_clean_csv)
@@ -134,14 +138,47 @@ def test_charts_use_a_current_validation_and_notice_a_stale_one(
     capsys.readouterr()
 
     main(["--config", str(config), "charts"])
-    current = capsys.readouterr().out
-    database = AppConfig.from_file(config).paths.database
-    BasketRepository(DatabaseManager(database)).add_line(3, date(2015, 7, 21), "jam")
-    main(["--config", str(config), "charts"])
-    stale = capsys.readouterr().out
 
-    assert "CH-7 uses the saved validation result" in current
-    assert "describes data that have changed since" in stale
+    out = capsys.readouterr().out
+    assert "Saved 7 charts to" in out
+    assert "CH-7 uses the saved validation result" in out
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("rebuild", "the saved validation result was computed on a different database"),
+        ("add a line", "the data have changed since the saved validation result was computed"),
+    ],
+)
+def test_charts_leave_an_existing_ch7_alone_without_a_current_validation(
+    tmp_path: Path,
+    tiny_clean_csv: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+    reason: str,
+):
+    config = validated_config(tmp_path, tiny_clean_csv)
+    main(["--config", str(config), "validate"])
+    main(["--config", str(config), "charts"])
+    ch7 = tmp_path / CHARTS / CHART_FILES["CH-7"]
+    before = ch7.read_bytes()
+    database = AppConfig.from_file(config).paths.database
+    if change == "rebuild":  # a new database file, as in a fresh clone of the repository
+        database.unlink()
+        main(["--config", str(config), "ingest"])
+    else:
+        BasketRepository(DatabaseManager(database)).add_line(3, date(2015, 7, 21), "jam")
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "charts"])
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert ch7.read_bytes() == before
+    assert "Saved 6 charts to" in out
+    assert f"CH-7 was not drawn: {reason}" in out
+    assert "Any CH-7 file already there was left unchanged." in out
 
 
 @pytest.mark.parametrize("command", ["charts", "validate"])

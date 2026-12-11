@@ -268,6 +268,7 @@ def test_queries_markdown_holds_every_query_from_the_library(tmp_path: Path, tin
     markdown = (tmp_path / SQL_EVIDENCE / "named_queries.md").read_text(encoding="utf-8")
     for query in QueryLibrary():
         assert f"## {query.query_id} {query.title}" in markdown
+        assert query.traced_purpose in markdown  # the requirement ids stay in the evidence
         assert query.sql.strip() in markdown
     assert "| milk | 4 | 3 |" in markdown
     assert markdown.count("```text") == 3
