@@ -1,0 +1,9 @@
+measure,real,shuffled_min,shuffled_mean,shuffled_max,percentile,within_chance
+pairs,204.0,198.0,217.232,237.0,0.7,False
+lift_above_one,18.0,10.0,20.877,35.0,25.75,True
+max_lift,1.4466153386419167,1.0961904761904762,1.3160643060211095,1.9076334661354581,89.3,True
+distinct_lines,38006.0,37884.0,37960.721,38053.0,95.6,True
+edge_weight,37686.0,37360.0,37631.483,37960.0,71.25,True
+merged_duplicates,759.0,712.0,804.279,881.0,4.4,True
+edges,6260.0,6026.0,6184.773,6319.0,96.9,True
+frequent_pair_weight,11444.0,11077.0,11850.946,12635.0,1.7,False

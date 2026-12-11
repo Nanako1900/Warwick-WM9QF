@@ -1,0 +1,16 @@
+plan,id,parent,detail
+Retrieval by member,9,0,SEARCH b USING COVERING INDEX sqlite_autoindex_baskets_1 (member_id=?)
+Retrieval by member,15,0,SEARCH bi USING PRIMARY KEY (basket_id=?)
+Retrieval by member,19,0,SEARCH i USING INTEGER PRIMARY KEY (rowid=?)
+Retrieval by member,51,0,USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+Retrieval by date range,10,0,SEARCH b USING INDEX idx_baskets_date (basket_date>? AND basket_date<?)
+Retrieval by date range,20,0,SEARCH bi USING PRIMARY KEY (basket_id=?)
+Retrieval by date range,24,0,SEARCH i USING INTEGER PRIMARY KEY (rowid=?)
+Retrieval by date range,55,0,USE TEMP B-TREE FOR LAST 2 TERMS OF ORDER BY
+Retrieval by item,10,0,SEARCH i USING INTEGER PRIMARY KEY (rowid=?)
+Retrieval by item,14,0,LIST SUBQUERY 1
+Retrieval by item,17,14,SCAN items
+Retrieval by item,26,14,CREATE BLOOM FILTER
+Retrieval by item,34,0,SEARCH bi USING INDEX idx_basket_items_item (item_id=?)
+Retrieval by item,41,0,SEARCH b USING INTEGER PRIMARY KEY (rowid=?)
+Retrieval by item,64,0,USE TEMP B-TREE FOR ORDER BY
