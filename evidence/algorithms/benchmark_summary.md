@@ -10,46 +10,55 @@ Every experiment runs on synthetic baskets. At each scale they copy the real num
 
 | scale | baskets | weight_updates | ms |
 |---:|---:|---:|---:|
-| 1 | 14,963 | 37,686 | 9.3771 |
-| 2 | 29,926 | 75,372 | 18.4666 |
-| 4 | 59,852 | 150,744 | 36.6433 |
-| 8 | 119,704 | 301,488 | 76.6817 |
+| 1 | 14,963 | 37,686 | 9.7347 |
+| 2 | 29,926 | 75,372 | 19.3550 |
+| 4 | 59,852 | 150,744 | 38.5217 |
+| 8 | 119,704 | 301,488 | 78.8602 |
 
 ## Top-k: bounded heap against a full sort
 
 | candidates | k | heap_ms | sort_ms | heap_peak_bytes | sort_peak_bytes |
 |---:|---:|---:|---:|---:|---:|
-| 100 | 10 | 0.0221 | 0.0077 | 536 | 880 |
-| 1,000 | 10 | 0.1113 | 0.1251 | 496 | 45,608 |
-| 10,000 | 10 | 0.9204 | 1.8705 | 464 | 925,624 |
-| 100,000 | 10 | 8.7796 | 25.0560 | 424 | 10,285,336 |
-| 1,000,000 | 10 | 88.6754 | 428.7022 | 392 | 103,885,192 |
+| 100 | 10 | 0.0230 | 0.0081 | 536 | 880 |
+| 1,000 | 10 | 0.1145 | 0.1238 | 496 | 45,608 |
+| 10,000 | 10 | 0.9366 | 1.8420 | 464 | 925,624 |
+| 100,000 | 10 | 9.2262 | 30.5333 | 424 | 10,285,336 |
+| 1,000,000 | 10 | 90.8460 | 486.1642 | 392 | 103,885,192 |
 
 ## Lookups with and without indexes
 
 | scale | lookup | parameter | rows | indexed_ms | unindexed_ms | speed_up |
 |---:|---|---|---:|---:|---:|---:|
-| 1 | member | 1379 | 29 | 0.0126 | 0.2186 | 17.3699 |
-| 1 | date range | 2014-01-01 to 2014-01-31 | 1,658 | 0.3825 | 0.7449 | 1.9474 |
-| 1 | item | whole milk | 2,255 | 0.6726 | 1.0703 | 1.5913 |
-| 2 | member | 1379 | 25 | 0.0138 | 0.4192 | 30.3021 |
-| 2 | date range | 2014-01-01 to 2014-01-31 | 3,429 | 0.9058 | 1.7114 | 1.8893 |
-| 2 | item | whole milk | 4,543 | 1.4877 | 2.3733 | 1.5953 |
-| 4 | member | 1379 | 31 | 0.0142 | 0.7744 | 54.6639 |
-| 4 | date range | 2014-01-01 to 2014-01-31 | 6,830 | 1.7510 | 3.2819 | 1.8742 |
-| 4 | item | whole milk | 9,108 | 2.9765 | 4.5145 | 1.5167 |
-| 8 | member | 1379 | 24 | 0.0133 | 1.7981 | 135.2749 |
-| 8 | date range | 2014-01-01 to 2014-01-31 | 13,434 | 3.4267 | 6.6502 | 1.9407 |
-| 8 | item | whole milk | 18,211 | 6.2508 | 9.1567 | 1.4649 |
+| 1 | member | 1379 | 29 | 0.0141 | 0.2168 | 15.3482 |
+| 1 | date range | 2014-01-01 to 2014-01-31 | 1,658 | 0.4185 | 0.7484 | 1.7885 |
+| 1 | item | whole milk | 2,255 | 0.7387 | 1.1109 | 1.5039 |
+| 2 | member | 1379 | 25 | 0.0129 | 0.4012 | 31.0606 |
+| 2 | date range | 2014-01-01 to 2014-01-31 | 3,429 | 0.9128 | 1.5883 | 1.7401 |
+| 2 | item | whole milk | 4,543 | 1.5893 | 2.3426 | 1.4740 |
+| 4 | member | 1379 | 31 | 0.0159 | 0.7578 | 47.7373 |
+| 4 | date range | 2014-01-01 to 2014-01-31 | 6,830 | 1.8388 | 3.4457 | 1.8739 |
+| 4 | item | whole milk | 9,108 | 3.2349 | 4.6237 | 1.4293 |
+| 8 | member | 1379 | 24 | 0.0142 | 1.9257 | 135.5249 |
+| 8 | date range | 2014-01-01 to 2014-01-31 | 13,434 | 3.6689 | 7.1262 | 1.9423 |
+| 8 | item | whole milk | 18,211 | 6.7225 | 10.0277 | 1.4917 |
 
 ## Item pairs: SQL self-join (Q08) against the graph
 
 | scale | baskets | basket_lines | pairs | sql_ms | graph_ms | agrees |
 |---:|---:|---:|---:|---:|---:|---|
-| 1 | 14,963 | 38,006 | 6,214 | 14.9024 | 11.8698 | yes |
-| 2 | 29,926 | 76,012 | 7,692 | 35.4953 | 22.1173 | yes |
-| 4 | 59,852 | 152,024 | 9,274 | 69.4780 | 42.3422 | yes |
-| 8 | 119,704 | 304,048 | 10,549 | 167.6261 | 87.0266 | yes |
+| 1 | 14,963 | 38,006 | 6,214 | 16.0245 | 13.1391 | yes |
+| 2 | 29,926 | 76,012 | 7,692 | 35.8229 | 24.5377 | yes |
+| 4 | 59,852 | 152,024 | 9,274 | 75.0063 | 52.5253 | yes |
+| 8 | 119,704 | 304,048 | 10,549 | 185.6204 | 103.2930 | yes |
+
+## What the measurements show
+
+- From scale 1 to scale 8 the number of baskets went from 14,963 to 119,704 (8.0 times as many) and the time to build the graph from 9.73 ms to 78.86 ms (8.1 times as long).
+- The bounded heap was faster than the full sort from n = 1,000 candidates upwards, but not at n = 100; at n = 1,000,000 the sort took 5.4 times as long as the heap and its peak memory was 265,013.2 times as large (103,885,192 bytes against 392).
+- Across scales 1 to 8, the indexes made the member lookup 15.3 to 135.5 times as fast, the date range lookup 1.7 to 1.9 times as fast and the item lookup 1.4 to 1.5 times as fast.
+- The SQL self-join Q08 took 1.2 times as long as building the graph and taking its heaviest pairs at scale 1, and 1.8 times as long at scale 8.
+
+Of the operations timed at each scale, the slowest at the largest, scale 8, was the SQL self-join Q08 (185.62 ms).
 
 ## SQL and query plans at scale 1
 
