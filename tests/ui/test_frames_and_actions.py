@@ -140,6 +140,14 @@ def test_import_and_cleaning_tables():
     assert frames.table_counts_frame({"items": 5}).values.tolist() == [["items", 5]]
 
 
+def test_reach_frame_lists_the_reachable_items_nearest_first_without_the_start():
+    table = frames.reach_frame({"bread": 0, "milk": 1, "jam": 2, "butter": 1})
+
+    assert list(table.columns) == ["item", "steps"]
+    assert table.values.tolist() == [["butter", 1], ["milk", 1], ["jam", 2]]
+    assert frames.reach_frame({"jam": 0}).empty
+
+
 def test_console_frame_keeps_duplicated_column_names_apart():
     table = frames.console_frame(QueryResult(("n", "n", "x"), ((1, 2, None),)))
 

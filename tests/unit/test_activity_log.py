@@ -64,6 +64,30 @@ def test_failure_records_reason_and_traceback(activity_logger: ActivityLogger, l
     assert "Traceback" in text
 
 
+def test_paths_under_the_working_directory_are_written_relative_to_it(
+    tmp_path: Path, log_file: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "data" / "basket.csv"
+    logger = ActivityLogger(log_file)
+    try:
+        logger.record_success("export", {"file": str(source)}, f"Wrote {source}")
+        try:
+            raise DataLoadError(f"Cannot read {source}")
+        except DataLoadError as error:
+            logger.record_failure("ingest", error, {"file": str(source)})
+    finally:
+        logger.close()
+
+    text = log_file.read_text(encoding="utf-8")
+    assert str(tmp_path) not in text
+    assert "DataLoadError: Cannot read data/basket.csv" in text
+    assert [record.detail for record in read_recent_records(log_file, 2)] == [
+        "DataLoadError: Cannot read data/basket.csv",
+        "Wrote data/basket.csv",
+    ]
+
+
 def test_long_parameter_summary_is_truncated(activity_logger: ActivityLogger, log_file: Path):
     activity_logger.record_success("filter", {"item_contains": "x" * 10_000})
 

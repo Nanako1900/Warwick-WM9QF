@@ -155,6 +155,24 @@ def test_empty_recommendations_name_the_threshold_and_the_scope():
     assert "Lower the minimum co-occurrence" in message
 
 
+def test_reach_counts_give_the_total_and_every_step_including_empty_ones():
+    hops = {"bread": 0, "milk": 1, "butter": 1, "jam": 2}
+
+    assert wording.reach_counts(hops, 3) == (
+        "3 items within 3 steps. Step 1: 2 items; step 2: 1 item; step 3: 0 items."
+    )
+    assert wording.reach_counts({"jam": 0, "milk": 1}, 1) == (
+        "1 item within 1 step. Step 1: 1 item."
+    )
+
+
+def test_empty_reach_names_the_minimum_and_the_scope():
+    message = wording.empty_reach("kitchen utensil", 30, Scope.MEMBER)
+
+    assert "'kitchen utensil' shares at least 30 members with no other item" in message
+    assert "Lower the minimum" in message
+
+
 def test_validation_finding_does_not_claim_an_association_within_chance(
     result: ValidationResult,
 ):

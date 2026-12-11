@@ -84,6 +84,37 @@ def test_a_broken_configuration_is_reported_on_every_page(
     assert "missing.toml" in error
 
 
+def test_errors_name_files_relative_to_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_page: OpenPage
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(CONFIG_ENV_VAR, str(tmp_path / "missing.toml"))
+
+    [error] = texts(open_page("web_pages/browse.py").error)
+
+    assert error.startswith(
+        "The dashboard cannot read its configuration: Cannot read configuration file missing.toml: "
+    )
+    assert str(tmp_path) not in error
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_failed_export_names_the_file_relative_to_the_working_directory(
+    config: AppConfig, monkeypatch: pytest.MonkeyPatch, open_page: OpenPage
+):
+    root = config.source.parent
+    monkeypatch.chdir(root)
+    config.paths.export_dir.write_text("", encoding="utf-8")  # a file where a directory belongs
+    app = open_page("web_pages/browse.py")
+
+    app.button(key="export_filtered").click().run()
+
+    [error] = texts(app.error)
+    assert error.startswith("Cannot write exports/filtered_basket_lines.csv: ")
+    assert str(root) not in log_text(config)
+    assert "Cannot write exports/filtered_basket_lines.csv" in log_text(config)
+
+
 # --------------------------------------------------------------------------- Data page, FR-6.1
 
 
