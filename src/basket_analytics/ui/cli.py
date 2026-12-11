@@ -16,8 +16,9 @@ from typing import TextIO
 
 from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
 from basket_analytics.exceptions import BasketSystemError
+from basket_analytics.ui.cli_benchmark import BENCHMARK, run_benchmark
 from basket_analytics.ui.cli_charts import CHARTS, run_charts
-from basket_analytics.ui.cli_common import EXIT_FAILURE, EXIT_SUCCESS
+from basket_analytics.ui.cli_common import EXIT_FAILURE, EXIT_SUCCESS, message_of
 from basket_analytics.ui.cli_dashboard import DASHBOARD, run_dashboard
 from basket_analytics.ui.cli_ingest import INGEST, run_ingest
 from basket_analytics.ui.cli_queries import QUERIES, run_queries
@@ -61,6 +62,12 @@ SUBCOMMANDS = (
         "<evidence_dir>/algorithms/",
         run_validate,
     ),
+    Subcommand(
+        BENCHMARK,
+        "time the graph, the heap and the SQL lookups and pair query at several data sizes; "
+        "save the results under <evidence_dir>/algorithms/ and <evidence_dir>/sql/",
+        run_benchmark,
+    ),
     Subcommand(DASHBOARD, "start the Streamlit dashboard", run_dashboard),
 )
 """Every subcommand, in the order ``--help`` lists them."""
@@ -101,7 +108,7 @@ class CommandLineInterface:
         try:
             return self._handlers[command](AppConfig.load(config_path), self._stdout)
         except BasketSystemError as error:
-            self._stderr.write(f"Error: {' '.join(str(error).split())}\n")
+            self._stderr.write(f"Error: {message_of(error)}\n")
             return EXIT_FAILURE
 
 

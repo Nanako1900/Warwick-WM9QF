@@ -13,6 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from basket_analytics.algorithms.benchmark import (
+    DEFAULT_CANDIDATE_COUNTS,
+    DEFAULT_REPEATS,
+    DEFAULT_SCALES,
+    DEFAULT_SEED,
+    DEFAULT_TOP_K,
+)
 from basket_analytics.exceptions import ConfigError
 
 CONFIG_ENV_VAR = "BASKET_CONFIG"
@@ -28,6 +35,8 @@ DEFAULT_VALIDATION_SEED = 20261209
 
 DEFAULT_PAIR_THRESHOLD = 30
 """Shared baskets that make a pair "frequent" for the null model (docs/04 §7.2)."""
+
+BENCHMARK_SECTION = "benchmark"
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,27 @@ class ValidationSettings:
     shuffles: int = DEFAULT_VALIDATION_SHUFFLES
     seed: int = DEFAULT_VALIDATION_SEED
     pair_threshold: int = DEFAULT_PAIR_THRESHOLD
+
+
+@dataclass(frozen=True)
+class BenchmarkSettings:
+    """Settings of the timing experiments of docs/04 §5 and docs/03 §9.
+
+    The defaults are those of :mod:`basket_analytics.algorithms.benchmark`.
+
+    Attributes:
+        scales: Multiples of the real basket-size distribution to generate synthetic data at.
+        candidate_counts: Numbers of candidates for the heap-versus-sort experiment.
+        top_k: Number of results kept by the heap, the sort, the graph and the SQL query.
+        repeats: Runs of each measurement; the best (or, for lookups, the median) is kept.
+        seed: Seed of every random choice, so that a run can be repeated exactly.
+    """
+
+    scales: tuple[int, ...] = DEFAULT_SCALES
+    candidate_counts: tuple[int, ...] = DEFAULT_CANDIDATE_COUNTS
+    top_k: int = DEFAULT_TOP_K
+    repeats: int = DEFAULT_REPEATS
+    seed: int = DEFAULT_SEED
 
 
 @dataclass(frozen=True)
@@ -138,6 +168,19 @@ class _SectionReader:
             raise self._invalid(key, "a whole number greater than zero")
         return value
 
+    def read_positive_int_list(self, key: str) -> tuple[int, ...]:
+        """Return a non-empty list of whole numbers greater than zero."""
+        value = self._value(key)
+        expected = "a non-empty list of whole numbers greater than zero"
+        if not isinstance(value, list) or not value:
+            raise self._invalid(key, expected)
+        items = cast("list[object]", value)
+        if not all(
+            isinstance(item, int) and not isinstance(item, bool) and item > 0 for item in items
+        ):
+            raise self._invalid(key, expected)
+        return tuple(cast("list[int]", items))
+
     def read_non_negative_int(self, key: str) -> int:
         """Return a whole number of zero or more."""
         value = self._value(key)
@@ -172,6 +215,8 @@ class AppConfig:
         ui: Presentation-layer limits.
         validation: Null-model settings; the ``[validation]`` section may be left out, which
             gives the defaults, but if it is present every key in it is required.
+        benchmark: Timing-experiment settings; the ``[benchmark]`` section is optional in the
+            same way as ``[validation]``.
     """
 
     source: Path
@@ -180,6 +225,7 @@ class AppConfig:
     analytics: AnalyticsSettings
     ui: UiSettings
     validation: ValidationSettings = ValidationSettings()
+    benchmark: BenchmarkSettings = BenchmarkSettings()
 
     @classmethod
     def from_file(cls, path: Path) -> "AppConfig":
@@ -204,6 +250,7 @@ class AppConfig:
             analytics=_read_analytics(_SectionReader(document, "analytics", source)),
             ui=_read_ui(_SectionReader(document, "ui", source)),
             validation=_read_validation(document, source),
+            benchmark=_read_benchmark(document, source),
         )
 
     @classmethod
@@ -285,4 +332,17 @@ def _read_validation(document: Mapping[str, object], source: Path) -> Validation
         shuffles=reader.read_positive_int("shuffles"),
         seed=reader.read_non_negative_int("seed"),
         pair_threshold=reader.read_positive_int("pair_threshold"),
+    )
+
+
+def _read_benchmark(document: Mapping[str, object], source: Path) -> BenchmarkSettings:
+    if BENCHMARK_SECTION not in document:
+        return BenchmarkSettings()
+    reader = _SectionReader(document, BENCHMARK_SECTION, source)
+    return BenchmarkSettings(
+        scales=reader.read_positive_int_list("scales"),
+        candidate_counts=reader.read_positive_int_list("candidate_counts"),
+        top_k=reader.read_positive_int("top_k"),
+        repeats=reader.read_positive_int("repeats"),
+        seed=reader.read_non_negative_int("seed"),
     )

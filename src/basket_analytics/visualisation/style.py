@@ -6,7 +6,8 @@ same figure up to the page width.
 
 Colours come from the Okabe-Ito palette, which stays distinguishable under the common forms of
 colour-vision deficiency: one blue carries the data, vermillion marks the real data against the
-shuffled data (CH-7), and grey is kept for reference material. Wherever two marks differ in
+shuffled data (CH-7) or, in the benchmark charts, the method the project's own is compared
+with, and grey is kept for reference material. Wherever two marks differ in
 colour they also differ in line style or position, so no meaning depends on colour alone.
 
 Every style setting is passed to the artist that needs it. Matplotlib's ``rcParams`` and
@@ -49,6 +50,13 @@ DATA_COLOUR = "#0072B2"
 
 OBSERVED_COLOUR = "#D55E00"
 """Okabe-Ito vermillion: the real data where they are compared with shuffled data."""
+
+COMPARISON_COLOUR = "#D55E00"
+"""Okabe-Ito vermillion: the second method where two methods are compared (benchmark charts).
+
+The same colour as :data:`OBSERVED_COLOUR`, under its own name: the two never share a chart,
+and each keeps one meaning wherever it is used.
+"""
 
 REFERENCE_COLOUR = "#999999"
 """Okabe-Ito grey: shuffled data and other reference material."""
