@@ -1,16 +1,19 @@
 """Tests for the command-line interface (FR-6.11, NFR-3)."""
 
 import csv
+import re
 import runpy
 import sqlite3
 from pathlib import Path
 
 import pytest
 
-from basket_analytics.config import CONFIG_ENV_VAR
+from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
+from basket_analytics.pipeline import IngestionPipeline
 from basket_analytics.storage.queries import QueryLibrary
 from basket_analytics.ui import cli_queries
 from basket_analytics.ui.cli import SUBCOMMANDS, main
+from basket_analytics.ui.cli_ingest import format_ingest_report
 
 CONFIG_TEMPLATE = """\
 [paths]
@@ -106,6 +109,32 @@ def test_ingest_report_tables_are_aligned(
     assert len({len(line) for line in table}) == 1
 
 
+def test_ingest_report_says_how_long_load_clean_and_store_took(
+    tmp_path: Path, tiny_dirty_csv: Path
+):
+    config = AppConfig.from_file(write_config(tmp_path, tiny_dirty_csv))
+    readings = iter([100.0, 102.5])
+    result = IngestionPipeline.from_config(config).run(
+        config.paths.raw_csv, clock=lambda: next(readings)
+    )
+
+    lines = format_ingest_report(result).splitlines()
+
+    assert lines[1] == "24 raw rows -> 13 basket lines (4 duplicate rows merged, 7 rejected)"
+    assert lines[2] == "Loaded, cleaned and stored in 2.50 seconds"
+    assert lines[3] == ""
+
+
+def test_ingest_prints_the_measured_time(
+    tmp_path: Path, tiny_dirty_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    main(["--config", str(write_config(tmp_path, tiny_dirty_csv)), "ingest"])
+
+    assert re.fullmatch(
+        r"Loaded, cleaned and stored in \d+\.\d\d seconds", capsys.readouterr().out.splitlines()[2]
+    )
+
+
 def test_ingest_is_recorded_in_the_activity_log(tmp_path: Path, tiny_dirty_csv: Path):
     main(["--config", str(write_config(tmp_path, tiny_dirty_csv)), "ingest"])
 
@@ -113,6 +142,11 @@ def test_ingest_is_recorded_in_the_activity_log(tmp_path: Path, tiny_dirty_csv: 
     assert "operation=ingest" in log
     assert "result=success" in log
     assert "source='tiny_dirty.csv'" in log
+    assert re.search(
+        r"result=success \| 24 raw rows -> 13 basket lines, 7 rejected, in \d+\.\d\d seconds$",
+        log,
+        re.MULTILINE,
+    )
 
 
 def test_config_can_come_from_the_environment(

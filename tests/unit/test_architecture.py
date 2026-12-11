@@ -1,14 +1,17 @@
-"""Layering rules, enforced by scanning the source tree (FR-1.2).
+"""Layering and size rules, enforced by scanning the source tree (FR-1.2, NFR-5).
 
 - Only ``ui/`` may import ``argparse`` or ``streamlit``.
 - Only ``storage/`` may contain SQL: neither SQL string literals nor ``.sql`` files elsewhere.
 - ``algorithms/`` imports only the standard library and, from the project, only
   ``algorithms`` itself and the standard-library-only ``exceptions`` and ``models`` modules.
+- No source file is longer than 400 lines, and no function nests compound statements more
+  than 4 deep (the other NFR-5 limits are ruff's ``PLR0915`` and ``C901``).
 """
 
 import ast
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -223,3 +226,199 @@ def test_magic_scan_finds_an_attribute_docstring():
         "'Rows shown.'",
         "x",
     ]
+
+
+# --------------------------------------------------------------------------- size limits, NFR-5
+# ruff enforces at most 50 statements per function (PLR0915) and a complexity of at most 10
+# (C901). It has no rule for the length of a file, and its nesting rule PLR1702
+# (too-many-nested-blocks) is a preview rule in the pinned ruff 0.17, which the project does
+# not enable, so the other two limits are checked here.
+
+MAX_FILE_LINES = 400
+MAX_NESTING_DEPTH = 4
+SOURCE_SUFFIXES = {".py", ".sql"}
+NESTING_STATEMENTS = (
+    ast.If,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.With,
+    ast.AsyncWith,
+    ast.Try,
+    ast.TryStar,
+    ast.Match,
+)
+"""The compound statements that open a nesting level (``def`` and ``class`` do not)."""
+
+
+def source_files() -> list[Path]:
+    """Every Python module and SQL file of the package."""
+    return sorted(path for path in PACKAGE_DIR.rglob("*") if path.suffix in SOURCE_SUFFIXES)
+
+
+def line_count(path: Path) -> int:
+    """Physical lines of a file: blank lines, comments and docstrings included.
+
+    This is the number of the last line an editor shows, for a file that ends with a newline.
+    """
+    return len(path.read_text(encoding="utf-8").splitlines())
+
+
+def is_elif(statement: ast.If, orelse: list[ast.stmt]) -> bool:
+    """Whether ``orelse`` is an ``elif`` of ``statement`` rather than ``else:`` with an ``if``.
+
+    Both give an ``If`` as the only statement of ``orelse``; an ``elif`` starts in the same
+    column as its ``if``, while an ``if`` inside ``else:`` is indented further.
+    """
+    return (
+        len(orelse) == 1
+        and isinstance(orelse[0], ast.If)
+        and orelse[0].col_offset == statement.col_offset
+    )
+
+
+def blocks(statement: ast.stmt) -> list[list[ast.stmt]]:
+    """The blocks one level below a compound statement.
+
+    Every branch of a statement is one level down: the ``else`` of ``if``, ``for`` and
+    ``while``; the ``except``, ``else`` and ``finally`` blocks of ``try``; each ``case`` of
+    ``match``. The branches of an ``elif`` belong to the ``if`` it continues.
+    """
+    if isinstance(statement, ast.If) and is_elif(statement, statement.orelse):
+        return [statement.body, *blocks(statement.orelse[0])]
+    if isinstance(statement, ast.Try | ast.TryStar):
+        handlers = [handler.body for handler in statement.handlers]
+        return [statement.body, *handlers, statement.orelse, statement.finalbody]
+    if isinstance(statement, ast.Match):
+        return [case.body for case in statement.cases]
+    if isinstance(statement, ast.If | ast.For | ast.AsyncFor | ast.While):
+        return [statement.body, statement.orelse]
+    if isinstance(statement, ast.With | ast.AsyncWith):
+        return [statement.body]
+    return []
+
+
+def nesting_depth(body: Sequence[ast.stmt]) -> int:
+    """The deepest nesting of compound statements in a function body.
+
+    Counting rule: each ``if``, ``for``, ``while``, ``with``, ``try`` or ``match`` (and the
+    ``async`` forms) adds one level for the statements in its blocks, counting from the
+    function body, whose own statements are at level 0. A function with one ``if`` therefore
+    has depth 1, a ``for`` inside it depth 2. An ``elif`` is at the level of its ``if``, and
+    ``else``, ``except``, ``finally`` and ``case`` blocks at the level of the statement's
+    body; a ``with`` counts once however many context managers it has. Nested functions and
+    classes are measured on their own, starting again at 0. Expressions never count:
+    comprehensions, conditional expressions and lambdas add no level.
+    """
+    deepest = 0
+    for statement in body:
+        if isinstance(statement, NESTING_STATEMENTS):
+            inner = max(nesting_depth(block) for block in blocks(statement))
+            deepest = max(deepest, 1 + inner)
+    return deepest
+
+
+def function_depths(tree: ast.AST) -> dict[str, int]:
+    """The nesting depth of every function and method, by name and line."""
+    return {
+        f"{node.name} (line {node.lineno})": nesting_depth(node.body)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+
+def test_scan_finds_every_source_file():
+    files = {path.relative_to(PACKAGE_DIR).as_posix() for path in source_files()}
+
+    assert set(python_files()) < set(source_files())
+    assert {"storage/schema.sql", "ui/web_pages/data.py"} <= files
+
+
+@pytest.mark.parametrize("path", source_files(), ids=lambda p: str(p.relative_to(PACKAGE_DIR)))
+def test_nfr_5_no_source_file_is_longer_than_400_lines(path: Path):
+    assert line_count(path) <= MAX_FILE_LINES
+
+
+@pytest.mark.parametrize("path", python_files(), ids=lambda p: str(p.relative_to(PACKAGE_DIR)))
+def test_nfr_5_no_function_nests_compound_statements_more_than_4_deep(path: Path):
+    depths = function_depths(ast.parse(path.read_text(encoding="utf-8")))
+
+    assert {name: depth for name, depth in depths.items() if depth > MAX_NESTING_DEPTH} == {}
+
+
+def test_line_count_counts_every_physical_line(tmp_path: Path):
+    path = tmp_path / "module.py"
+    path.write_text('"""Doc."""\n\n# comment\nx = 1\n', encoding="utf-8")
+
+    assert line_count(path) == 4
+
+
+NESTING_EXAMPLE = """\
+def walk(rows):
+    for row in rows:
+        if row:
+            pass
+        elif row is None:
+            with open(row) as a, open(row) as b:
+                try:
+                    pass
+                except OSError:
+                    match a:
+                        case 1:
+                            pass
+                finally:
+                    pass
+        else:
+            while b:
+                pass
+            else:
+                pass
+
+    def inner():
+        if rows:
+            pass
+
+    return [cell for row in rows for cell in row if cell] or (lambda: 1 if rows else 2)
+
+
+def flat():
+    return 1
+
+
+async def stream(rows):
+    async for row in rows:
+        async with row:
+            pass
+
+
+def else_if(row):
+    if row:
+        pass
+    else:
+        if row is None:
+            pass
+"""
+
+
+def test_nesting_depth_follows_the_counting_rule():
+    depths = function_depths(ast.parse(NESTING_EXAMPLE))
+
+    assert depths == {
+        "walk (line 1)": 5,  # for, if/elif, with, try/except, match
+        "inner (line 21)": 1,  # measured on its own
+        "flat (line 28)": 0,
+        "stream (line 32)": 2,
+        "else_if (line 38)": 2,  # an if inside else: is one level deeper, unlike elif
+    }
+
+
+def test_nesting_scan_measures_the_functions_of_the_package():
+    # The rule is only worth something if the scan reaches real, nested code.
+    depths = [
+        depth
+        for path in python_files()
+        for depth in function_depths(ast.parse(path.read_text(encoding="utf-8"))).values()
+    ]
+
+    assert len(depths) > 100
+    assert max(depths) >= 3

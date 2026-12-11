@@ -20,6 +20,13 @@ from basket_analytics.storage.repository import BasketRepository
 pytestmark = pytest.mark.golden
 
 EXPECTED_TABLES = {"members": 3_898, "items": 167, "baskets": 14_963, "basket_items": 38_006}
+NFR_2_LIMIT_SECONDS = 10.0
+"""NFR-2: load, clean and store the dataset within this time.
+
+The bound is the requirement itself, not a performance target: on the development machine the
+first run takes about 0.2 seconds, so even a slow, loaded CI runner measured under coverage is
+far inside it.
+"""
 
 
 @pytest.fixture(scope="module")
@@ -67,6 +74,10 @@ def test_cleaning_figures(first_run: IngestionResult):
 
 def test_table_counts(first_run: IngestionResult):
     assert first_run.table_counts == {**EXPECTED_TABLES, "import_runs": 1}
+
+
+def test_nfr_2_load_clean_and_store_take_less_than_ten_seconds(first_run: IngestionResult):
+    assert 0 < first_run.elapsed_seconds < NFR_2_LIMIT_SECONDS
 
 
 def test_units_and_dates(real_db: sqlite3.Connection):

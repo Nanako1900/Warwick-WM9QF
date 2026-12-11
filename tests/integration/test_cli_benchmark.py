@@ -191,6 +191,22 @@ def test_benchmark_summary_holds_the_tables_and_the_plans_at_scale_one(
         assert word in evidence
 
 
+def test_benchmark_summary_states_what_the_measurements_show_after_the_tables(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    run_benchmark(benchmark_config(tmp_path, tiny_clean_csv), capsys)
+
+    markdown = (tmp_path / ALGORITHMS / "benchmark_summary.md").read_text(encoding="utf-8")
+    start = markdown.index("## What the measurements show")
+    end = markdown.index("## SQL and query plans")
+    assert markdown.index(f"## {TITLES[-1]}") < start < end
+    findings = markdown[start:end].strip().splitlines()
+    assert [line[:2] for line in findings[2:6]] == ["- "] * 4
+    assert findings[2].startswith("- From scale 1 to scale 2 the number of baskets went from 4 to")
+    assert "the indexes made the member lookup" in findings[4]
+    assert findings[-1].startswith("Of the operations timed at each scale, the slowest at the")
+
+
 def test_benchmark_output_shows_no_absolute_path(
     tmp_path: Path,
     tiny_clean_csv: Path,

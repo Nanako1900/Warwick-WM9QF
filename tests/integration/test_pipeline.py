@@ -1,6 +1,7 @@
-"""Tests for IngestionPipeline (FR-2.8, FR-3.2, FR-3.12)."""
+"""Tests for IngestionPipeline (FR-2.8, FR-3.2, FR-3.12, NFR-2)."""
 
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
@@ -63,6 +64,28 @@ def test_pipeline_result_describes_the_run(
         4,
         13,
     )
+
+
+def clock_reading(*readings: float) -> Callable[[], float]:
+    """A clock that returns ``readings`` in turn and fails if it is read once more."""
+    remaining = iter(readings)
+    return lambda: next(remaining)
+
+
+def test_nfr_2_pipeline_times_load_clean_and_store_with_its_clock(
+    pipeline: IngestionPipeline, tiny_dirty_csv: Path
+):
+    result = pipeline.run(tiny_dirty_csv, clock=clock_reading(100.0, 102.5))
+
+    assert result.elapsed_seconds == 2.5
+
+
+def test_pipeline_measures_with_a_running_clock_by_default(
+    pipeline: IngestionPipeline, tiny_dirty_csv: Path
+):
+    result = pipeline.run(tiny_dirty_csv)
+
+    assert result.elapsed_seconds > 0
 
 
 def test_clean_11_cleaned_csv_matches_the_database(

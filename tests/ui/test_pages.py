@@ -8,6 +8,7 @@ confirmations and exports.
 Expected values come from tests/fixtures/README.md.
 """
 
+import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import closing
@@ -126,7 +127,15 @@ def test_ui_02_load_shows_the_report_counts_and_import(config: AppConfig, open_p
 
     assert not app.exception
     [success] = texts(app.success)
-    assert "12 raw rows became 11 basket lines (1 duplicate row merged, 0 rejected)" in success
+    assert re.search(
+        r"12 raw rows became 11 basket lines \(1 duplicate row merged, 0 rejected\) "
+        r"in \d+\.\d\d seconds\.$",
+        success,
+    )
+    assert any(
+        re.match(r"Loaded, cleaned and stored in \d+\.\d\d seconds\. ", caption)
+        for caption in texts(app.caption)
+    )
     counts = app.dataframe[-2].value
     assert dict(zip(counts["table"], counts["rows"], strict=True)) == {
         "members": 3,
@@ -137,7 +146,11 @@ def test_ui_02_load_shows_the_report_counts_and_import(config: AppConfig, open_p
     }
     assert app.dataframe[-1].value["source_file"].tolist() == ["tiny_clean.csv"]
     assert "Cleaning report of the last load" in texts(app.subheader)
-    assert "operation=load_dataset" in log_text(config)
+    assert re.search(
+        r"operation=load_dataset .*\| result=success \| .* in \d+\.\d\d seconds\.$",
+        log_text(config),
+        re.MULTILINE,
+    )
 
 
 @pytest.mark.usefixtures("loaded")
