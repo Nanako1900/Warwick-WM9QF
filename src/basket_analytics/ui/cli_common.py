@@ -15,6 +15,8 @@ EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
 DECIMAL_PLACES = 4
 """Digits after the point for fractional values such as confidence and lift."""
+SECONDS_DECIMALS = 2
+"""Digits after the point of a duration in seconds, such as the time an ingest took."""
 NULL_TEXT = "NULL"
 IDENTIFIER_SUFFIX = "_id"
 """Columns ending like this hold identifiers, shown without thousands separators."""
@@ -65,6 +67,11 @@ def message_of(error: BasketSystemError) -> str:
     :mod:`basket_analytics.paths`.
     """
     return relative_paths(" ".join(str(error).split()))
+
+
+def seconds_text(seconds: float) -> str:
+    """A duration as the command line prints it and the dashboard shows it: ``0.21 seconds``."""
+    return f"{seconds:.{SECONDS_DECIMALS}f} seconds"
 
 
 def display_path(path: Path) -> str:

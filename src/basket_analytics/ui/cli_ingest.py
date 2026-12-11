@@ -1,4 +1,8 @@
-"""The ``ingest`` subcommand: load, clean and store the dataset, then print the report."""
+"""The ``ingest`` subcommand: load, clean and store the dataset, then print the report.
+
+The headline of the report includes the time the pipeline took (NFR-2), and the activity log
+record repeats it.
+"""
 
 from typing import TextIO
 
@@ -13,6 +17,7 @@ from basket_analytics.ui.cli_common import (
     aligned,
     display_path,
     run_recorded,
+    seconds_text,
 )
 
 INGEST = "ingest"
@@ -43,6 +48,7 @@ def format_ingest_report(result: IngestionResult) -> str:
             f"{report.raw_rows:,} raw rows -> {report.basket_lines:,} basket lines "
             f"({report.merged_duplicates:,} duplicate rows merged, "
             f"{report.rejected_rows:,} rejected)",
+            f"Loaded, cleaned and stored in {seconds_text(result.elapsed_seconds)}",
         ],
         ["Cleaning report", *aligned(_summary_rows(report), LEFT + RIGHT)],
         ["Rows per step", *aligned(_step_rows(report), LEFT + RIGHT * 3)],
@@ -64,7 +70,7 @@ def _describe(result: IngestionResult) -> str:
     report = result.report
     return (
         f"{report.raw_rows} raw rows -> {report.basket_lines} basket lines, "
-        f"{report.rejected_rows} rejected"
+        f"{report.rejected_rows} rejected, in {seconds_text(result.elapsed_seconds)}"
     )
 
 

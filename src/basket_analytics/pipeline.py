@@ -1,10 +1,12 @@
 """The ingestion pipeline: load, clean, write the cleaning outputs and store.
 
 This is a service: it owns no SQL and no user interface. Its collaborators are passed to the
-constructor, so tests can point it at temporary files and databases.
+constructor, so tests can point it at temporary files and databases. Each run is timed
+(NFR-2), with a clock that tests can replace.
 """
 
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +25,9 @@ from basket_analytics.storage.repository import BasketRepository
 CSV_ENCODING = "utf-8"
 CSV_LINE_TERMINATOR = "\n"
 
+Clock = Callable[[], float]
+"""A monotonic clock in seconds, such as :func:`time.perf_counter`."""
+
 
 @dataclass(frozen=True)
 class IngestionResult:
@@ -35,6 +40,9 @@ class IngestionResult:
         database: The database file that was written.
         cleaned_csv: Where the cleaned lines were written.
         rejects_csv: Where the quarantined rows were written.
+        elapsed_seconds: Time from the start of loading to the end of the database import,
+            writing both CSV outputs included (NFR-2). It is not stored in ``import_runs``:
+            that record is written inside the import being timed.
     """
 
     report: CleaningReport
@@ -43,6 +51,7 @@ class IngestionResult:
     database: Path
     cleaned_csv: Path
     rejects_csv: Path
+    elapsed_seconds: float
 
 
 class IngestionPipeline:
@@ -87,12 +96,17 @@ class IngestionPipeline:
             rejects_csv=config.paths.rejects_csv,
         )
 
-    def run(self, source: Path) -> IngestionResult:
+    def run(self, source: Path, clock: Clock = time.perf_counter) -> IngestionResult:
         """Load ``source``, clean it, write both CSV outputs and replace the database contents.
 
         Nothing is written if the source cannot be loaded. The database import is atomic:
         if it fails, the database keeps its previous contents (the CSV outputs, written just
         before, already describe the new data).
+
+        Args:
+            source: The CSV file to import.
+            clock: Read once before loading and once after the import; the difference is
+                :attr:`IngestionResult.elapsed_seconds`.
 
         Raises:
             DataLoadError: If the source cannot be read or lacks a required column.
@@ -101,6 +115,7 @@ class IngestionPipeline:
             RecordConflictError: If the cleaned data violates a database constraint.
             StorageError: If the database cannot be written.
         """
+        start = clock()
         loaded = self._loader.load(source)
         cleaning = self._cleaner.clean(loaded.frame)
         _write_csv(cleaning.cleaned, self._cleaned_csv)
@@ -109,6 +124,7 @@ class IngestionPipeline:
         import_run = self._repository.replace_all(
             cleaning.cleaned, _run_info(loaded, cleaning.report)
         )
+        elapsed = clock() - start
         return IngestionResult(
             report=cleaning.report,
             import_run=import_run,
@@ -116,6 +132,7 @@ class IngestionPipeline:
             database=self._database.path,
             cleaned_csv=self._cleaned_csv,
             rejects_csv=self._rejects_csv,
+            elapsed_seconds=elapsed,
         )
 
 

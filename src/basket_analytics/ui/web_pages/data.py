@@ -4,7 +4,8 @@ Loading rebuilds the database from the configured CSV file through
 :class:`IngestionPipeline`. Once data exist, that overwrites every change made on the Manage
 page, so a refresh asks for confirmation first and says how much is stored.
 The full cleaning report comes back from the pipeline, so it is shown right after a load in
-this session; the import records in the database keep its headline figures.
+this session, with the time the load took (NFR-2); the import records in the database keep its
+headline figures.
 """
 
 from functools import partial
@@ -14,7 +15,7 @@ import streamlit as st
 from basket_analytics.config import AppConfig
 from basket_analytics.pipeline import IngestionPipeline, IngestionResult
 from basket_analytics.ui import frames, wording
-from basket_analytics.ui.cli_common import display_path
+from basket_analytics.ui.cli_common import display_path, seconds_text
 from basket_analytics.ui.web_feedback import (
     PendingAction,
     ask_to_confirm,
@@ -80,7 +81,7 @@ def _load(config: AppConfig) -> str:
         f"Loaded {result.import_run.info.source_file}: {report.raw_rows:,} raw rows became "
         f"{report.basket_lines:,} basket lines "
         f"({wording.count_of(report.merged_duplicates, 'duplicate row')} merged, "
-        f"{report.rejected_rows:,} rejected)."
+        f"{report.rejected_rows:,} rejected) in {seconds_text(result.elapsed_seconds)}."
     )
 
 
@@ -100,6 +101,7 @@ def _cleaning_report() -> None:
     st.markdown(f"**Item names changed by normalisation** ({report.normalised_name_count})")
     show_table(frames.normalised_names_frame(report), "No item name needed normalising.")
     st.caption(
+        f"Loaded, cleaned and stored in {seconds_text(result.elapsed_seconds)}. "
         f"Cleaned lines: {display_path(result.cleaned_csv)}. "
         f"Rejected rows, with the reason for each: {display_path(result.rejects_csv)}."
     )

@@ -114,11 +114,13 @@ Step 2 rebuilds `data/processed/basket.db` and prints the cleaning report, start
 ```text
 Ingested Supermarket_dataset_PAI.csv (MD5 b0f5c26394ad0f9572606ff706097770)
 38,765 raw rows -> 38,006 basket lines (759 duplicate rows merged, 0 rejected)
+Loaded, cleaned and stored in 0.17 seconds
 ```
 
 followed by tables of rejected rows by reason, rows per cleaning step, the quantity
 distribution, the four normalised item names, the row count of each database table and the
-output files.
+output files. The time (NFR-2 allows 10 seconds) is that of the development machine and varies
+with the computer; the activity log records it too.
 
 Step 3 prints `Starting the dashboard with config.toml. Stop it with Ctrl+C.`, then Streamlit
 prints `URL: http://localhost:8501` and opens it in the browser on the Data page. The dashboard
@@ -142,12 +144,12 @@ are also logged with their full traceback. Paths below are the defaults from `co
 
 | Command | What it does | What it writes |
 |---|---|---|
-| `ingest` | Loads the CSV file, checks the three required columns, cleans the rows and replaces the database contents in one transaction; prints the cleaning report. | `data/processed/basket.db`, `data/processed/cleaned_basket_lines.csv`, `data/processed/rejected_rows.csv` |
+| `ingest` | Loads the CSV file, checks the three required columns, cleans the rows and replaces the database contents in one transaction; prints how long that took and the cleaning report. | `data/processed/basket.db`, `data/processed/cleaned_basket_lines.csv`, `data/processed/rejected_rows.csv` |
 | `summary` | Prints the overview figures and the most purchased items, least purchased items and most active members (`analytics.default_top_n` of each). | Nothing besides the log |
 | `queries` | Runs the named queries Q01 to Q14 with example parameters, and `EXPLAIN QUERY PLAN` for retrieval by member, by date range and by item. | `evidence/sql/named_queries.md` (SQL and first rows of each query, then the plans), `evidence/sql/Q01.csv` to `Q14.csv` (all rows), `evidence/sql/query_plans.csv` |
 | `charts` | Draws charts CH-1 to CH-7 as PNG files. CH-7 uses the result saved by `validate` if it matches the current data; otherwise the chart says to run `validate` first. | `evidence/charts/ch1_top_items.png`, `ch2_monthly_baskets.png`, `ch3_basket_sizes.png`, `ch4_top_members.png`, `ch5_cooccurrence_network.png`, `ch6_weekday_baskets.png`, `ch7_observed_vs_shuffled.png` |
 | `validate` | Runs the permutation null model at basket level with the `[validation]` settings and prints the real data against the shuffles, the frequent-pair family and the strongest frequent pair with its verdict. About half a minute with the default 1,000 shuffles. | `evidence/algorithms/validation_basket.json` (the saved result, reused by `charts` and the dashboard), `validation_summary.csv`, `validation_summary.md`, `ch7_observed_vs_shuffled.png` |
-| `benchmark` | Timing experiments with the `[benchmark]` settings: graph construction at 1, 2, 4 and 8 times the real data; the bounded heap against a full sort for 100 to 1,000,000 candidates (time and peak memory); retrieval by member, date range and item with and without indexes (with query plans); and the most common item pairs from the SQL self-join Q08 against the graph. The synthetic baskets follow the real basket-size distribution and are stored in temporary databases that are deleted afterwards. | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_top_k.csv`, `benchmark_graph_vs_sql.png`, `benchmark_heap_vs_sort.png`, `benchmark_summary.md`; `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
+| `benchmark` | Timing experiments with the `[benchmark]` settings: graph construction at 1, 2, 4 and 8 times the real data; the bounded heap against a full sort for 100 to 1,000,000 candidates (time and peak memory); retrieval by member, date range and item with and without indexes (with query plans); and the most common item pairs from the SQL self-join Q08 against the graph. The synthetic baskets follow the real basket-size distribution and are stored in temporary databases that are deleted afterwards. | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_top_k.csv`, `benchmark_graph_vs_sql.png`, `benchmark_heap_vs_sort.png`, `benchmark_summary.md` (the tables, what the measurements show, and the SQL with its query plans); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
 | `dashboard` | Starts the Streamlit dashboard with the same configuration file; returns when it stops (Ctrl+C). | Nothing itself |
 
 Every command except `ingest` and `dashboard` needs imported data. To regenerate all evidence
@@ -170,7 +172,7 @@ activity log.
 
 | Page | What it does |
 |---|---|
-| Data | **Load dataset** runs the same pipeline as `ingest`. Once data exist the button becomes **Refresh dataset** and asks for confirmation first, stating how much is stored, because a refresh rebuilds the database and discards changes made on the Manage page. Shows the cleaning report of a load made in the session, the size of each table and the recent imports. |
+| Data | **Load dataset** runs the same pipeline as `ingest`. Once data exist the button becomes **Refresh dataset** and asks for confirmation first, stating how much is stored, because a refresh rebuilds the database and discards changes made on the Manage page. Shows the cleaning report of a load made in the session with the time the load took, the size of each table and the recent imports. |
 | Browse | The cleaned basket lines, `ui.page_size` (50) per page, in date, member and item order. Filters, combined with AND: member number, item name contains, date range, year and month, basket size range, item bought in at least N baskets. **Export filtered CSV** writes `exports/filtered_basket_lines.csv` and offers it for download. |
 | Analytics | Overview figures; rankings of the most and least purchased items, the most active members and repeat purchases (length adjustable); baskets per month; basket sizes; charts CH-1 to CH-4 and CH-6. Exports: the statistics tables to `exports/statistics/` (one CSV each) and `exports/basket_statistics.xlsx` (one sheet each); the AI-ready tables to `exports/ai_ready/member_features.csv` (one row per member) and `exports/ai_ready/basket_transactions.csv` (one row per basket). |
 | Relationships | "Bought together with" an item: choose the item, k, the ranking metric (count, confidence or lift), the minimum co-occurrence and the scope (basket: one member on one day; member: everything a member ever bought). Each related item is annotated with its verdict from the saved validation result when that result matches the current data. A button runs the validation for the chosen scope and saves it to `evidence/algorithms/validation_<scope>.json`. Below: hub items, most common pairs, most common triples; the items within 1 to 3 steps of the chosen item over links of at least a minimum co-occurrence (default `analytics.bfs_min_weight`), with the number at each step; and charts CH-5 (co-occurrence network) and CH-7 (real against shuffled data). |
@@ -244,7 +246,7 @@ UI tests exercise separately. Warnings fail the tests.
 
 | Test directory | Contents |
 |---|---|
-| `tests/unit/` | Single modules, including the layering rules in `test_architecture.py` |
+| `tests/unit/` | Single modules, including the layering and size rules in `test_architecture.py` |
 | `tests/integration/` | The pipeline, repository, services and CLI working together; the `golden` tests |
 | `tests/property/` | Property-based tests of the graph and the heap (Hypothesis) |
 | `tests/ui/` | Every dashboard page, run headless with Streamlit's `AppTest` |
@@ -270,6 +272,9 @@ config.toml                  All settings
 pyproject.toml               Package metadata, dependencies, ruff/pyright/pytest/coverage settings
 uv.lock, requirements.txt    Locked dependency versions (for uv and for pip)
 .python-version              Python version uv uses (3.12)
+data/processed/
+  cleaned_basket_lines.csv   Cleaned dataset, one row per basket and item (written by ingest)
+  rejected_rows.csv          Rows ingest quarantined, with the reason for each
 docs/bug_log.md              Log of defects found and how they were fixed
 src/basket_analytics/
   __main__.py                python -m basket_analytics
@@ -290,9 +295,12 @@ src/basket_analytics/
 tests/                       See above
 ```
 
-Created when the system runs: `data/processed/` (database and cleaned CSV files), `logs/`,
-`exports/` (all three ignored by git) and `evidence/` (files written by `queries`, `charts`,
-`validate` and `benchmark`).
+Created when the system runs: `data/processed/basket.db` (with its `-wal`, `-shm` and
+`-journal` files), `logs/` and `exports/`, all ignored by git; `evidence/` (files written by
+`queries`, `charts`, `validate` and `benchmark`). `ingest` also rewrites
+`data/processed/cleaned_basket_lines.csv` and `rejected_rows.csv`; these two are kept in the
+repository as the cleaned dataset, and a fresh `ingest` of `Supermarket_dataset_PAI.csv`
+reproduces them byte for byte.
 
 **Database.** `storage/schema.sql` defines `members`, `items`, `baskets` (unique per member and
 day), `basket_items` (basket, item, quantity of at least 1), `import_runs` and `meta`, with
@@ -317,6 +325,10 @@ and two views (`v_basket_lines`, `v_basket_summary`).
 - `algorithms/` imports only the standard library and, from the project, only `algorithms`,
   `exceptions` and `models`, so the data structures work without a database, pandas or a user
   interface.
+
+It also checks the two NFR-5 limits ruff has no stable rule for: no source file under
+`src/basket_analytics/` is longer than 400 lines, and no function nests `if`, `for`, `while`,
+`with`, `try` or `match` statements more than 4 deep (the counting rule is in the test).
 
 ## Data structures and algorithms
 
@@ -369,8 +381,8 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | FR-2.4 | Basket key from member number and date | `DataCleaner.add_basket_keys` | `unit/test_cleaner.py::test_clean_08_basket_key_combines_member_and_iso_date`; `integration/test_golden_cleaning.py` (14,963 baskets) | Browse page |
 | FR-2.5 | One basket per member and day | `storage/schema.sql` (`baskets`, unique per member and day); `BasketWriter.replace_all` | `integration/test_golden_ingest.py::test_table_counts` | `ingest` table counts; Data page |
 | FR-2.6 | Handle duplicate member-day-item rows, and say how: merged into a quantity | `DataCleaner.merge_duplicates` | `unit/test_cleaner.py` (`test_clean_06_*`, `test_clean_07_*`); `integration/test_golden_cleaning.py::test_duplicates_merge_into_quantities` | [Overview](#overview); `ingest` output |
-| FR-2.7 | Rows that cannot be cleaned are quarantined with a reason, never dropped | `DataCleaner` steps 2 to 4; `IngestionPipeline` writes them out | `unit/test_cleaner.py::test_clean_10_accepted_plus_rejected_equals_input`; `integration/test_pipeline.py::test_rejected_csv_keeps_original_values_and_reasons` | `data/processed/rejected_rows.csv` (written by `ingest`) |
-| FR-2.8 | Write the cleaned data set | `pipeline.py` `IngestionPipeline` | `integration/test_pipeline.py::test_clean_11_cleaned_csv_matches_the_database` | `data/processed/cleaned_basket_lines.csv` (written by `ingest`) |
+| FR-2.7 | Rows that cannot be cleaned are quarantined with a reason, never dropped | `DataCleaner` steps 2 to 4; `IngestionPipeline` writes them out | `unit/test_cleaner.py::test_clean_10_accepted_plus_rejected_equals_input`; `integration/test_pipeline.py::test_rejected_csv_keeps_original_values_and_reasons` | `data/processed/rejected_rows.csv` (in the repository, rewritten by `ingest`; only the header line, because the real data have no rejected rows) |
+| FR-2.8 | Write the cleaned data set | `pipeline.py` `IngestionPipeline` | `integration/test_pipeline.py::test_clean_11_cleaned_csv_matches_the_database` | `data/processed/cleaned_basket_lines.csv` (in the repository, rewritten by `ingest`) |
 
 ### 3. SQL database, CRUD and retrieval
 
@@ -460,16 +472,16 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | Id | Requirement | Implemented in | Verified by | Evidence |
 |---|---|---|---|---|
 | NFR-1 | Usability: at most three commands from a fresh clone to the dashboard; errors say what is wrong and what to do | [Quick start](#quick-start); `ui/cli_dashboard.py`; messages in `ui/cli_common.py` and `ui/wording.py` | `integration/test_cli.py::test_reading_before_any_import_says_no_data_yet`; `ui/test_pages.py::test_ui_01_pages_say_no_data_yet_and_point_to_the_data_page` | [Troubleshooting](#troubleshooting) |
-| NFR-2 | Efficiency: load, clean and store within 10 seconds; build the graph within 1 second | `pipeline.py`; `algorithms/graph.py` | Graph construction timed by `benchmark` | `evidence/algorithms/benchmark_graph_build.csv` |
+| NFR-2 | Efficiency: load, clean and store within 10 seconds; build the graph within 1 second | `pipeline.py` (`IngestionResult.elapsed_seconds`, measured with `time.perf_counter`); `ui/cli_ingest.py`; `algorithms/graph.py` | `integration/test_pipeline.py::test_nfr_2_pipeline_times_load_clean_and_store_with_its_clock`; `integration/test_golden_ingest.py::test_nfr_2_load_clean_and_store_take_less_than_ten_seconds`; graph construction timed by `benchmark` | The `ingest` output and its activity-log record (0.17 seconds on the development machine); `evidence/algorithms/benchmark_graph_build.csv` |
 | NFR-3 | Reliability: no user input makes the program crash | `ui/web_feedback.py` (`guarded`, `perform`); `ui/cli_common.py` (one `Error:` line, exit status 1) | `integration/test_cli.py::test_domain_error_gives_one_line_and_failure_code`, `::test_cli_03_bad_usage_prints_usage_and_fails`; `ui/test_pages.py::test_ui_02_a_refused_statement_shows_why_and_changes_nothing` | Messages on every page |
 | NFR-4 | Reliability: importing the same file again gives the same tables; ties are broken by a fixed rule | `BasketWriter.replace_all`; ties by name in `algorithms/heap.py` and in the named queries | `unit/test_repository.py::test_repo_02_importing_twice_gives_the_same_tables`; `integration/test_golden_ingest.py::test_second_import_changes_only_the_run_log`; `unit/test_heap.py::test_ties_prefer_the_alphabetically_earlier_name` | — |
-| NFR-5 | Maintainability: functions of at most 50 lines, files of at most 400 lines, nesting of at most 4 levels | Whole package (largest module 373 lines) | `ruff check .` (`PLR0915`: at most 50 statements per function; `C901`: complexity at most 10) | — |
+| NFR-5 | Maintainability: functions of at most 50 lines, files of at most 400 lines, nesting of at most 4 levels | Whole package (largest module 376 lines) | `ruff check .` (`PLR0915`: at most 50 statements per function; `C901`: complexity at most 10); `unit/test_architecture.py::test_nfr_5_no_source_file_is_longer_than_400_lines`, `::test_nfr_5_no_function_nests_compound_statements_more_than_4_deep` | — |
 | NFR-6 | Maintainability: at least 85% line coverage outside `ui/` | `pyproject.toml` (`fail_under = 85`, `ui/` omitted) | `pytest --cov=basket_analytics` (100% at present) | CI runs |
 | NFR-7 | Python 3.11 or later on macOS, Windows and Linux; paths through `pathlib` | `pyproject.toml` (`requires-python = ">=3.11"`); ruff rules `PTH` | CI on Ubuntu with Python 3.11, 3.12 and 3.13 | CI runs |
 | NFR-8 | Maintainability: the database or the interface can be replaced without changing analytics or algorithms | `BasketStore` protocol; the layers | `unit/test_architecture.py`; `test_store_01_*` | — |
 | NFR-9 | Traceability of every import (as FR-3.12) | `import_runs` table | As FR-3.12 | Data page (recent imports) |
 | NFR-10 | Cleaning never modifies its input; domain objects are frozen dataclasses | `DataCleaner`; `models.py` | `unit/test_cleaner.py` (`test_clean_09_*`); `unit/test_exceptions_and_models.py::test_domain_objects_are_frozen` | — |
-| NFR-11 | Scalability: measured behaviour at 1, 2, 4 and 8 times the data | `analytics/benchmark_service.py`; `benchmark` | `integration/test_benchmark_service.py::test_every_experiment_runs_at_every_scale` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_summary.md`; `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
+| NFR-11 | Scalability: measured behaviour at 1, 2, 4 and 8 times the data, and which operation becomes the bottleneck first | `analytics/benchmark_service.py`; `benchmark`; `ui/cli_benchmark_findings.py` (the findings, computed from the measurements) | `integration/test_benchmark_service.py::test_every_experiment_runs_at_every_scale`; `unit/test_benchmark_findings.py`; `integration/test_cli_benchmark.py::test_benchmark_summary_states_what_the_measurements_show_after_the_tables` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_summary.md` (section "What the measurements show"); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
 | NFR-12 | Readability: consistent naming, no magic numbers, docstrings on public interfaces | Whole package | `ruff check .` (rules `N`, `D`, `PLR2004`) | — |
 | NFR-13 | Type checking: pyright in strict mode without errors | `pyproject.toml` (`strict = ["src"]`) | `pyright` | CI runs |
 | NFR-14 | Continuous integration: ruff, pyright and pytest on Python 3.11, 3.12 and 3.13 on every push | `.github/workflows/ci.yml` | The workflow itself | GitHub Actions runs (badge at the top) |

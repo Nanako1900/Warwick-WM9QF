@@ -1,5 +1,9 @@
-# Generated outputs (rebuilt by `ingest`)
-data/processed/
+# Generated outputs. `ingest` rebuilds everything in data/processed/; the cleaned and rejected
+# rows are kept in the repository as the cleaned-dataset deliverable, the database (with its
+# -wal, -shm and -journal files) is not.
+data/processed/*
+!data/processed/cleaned_basket_lines.csv
+!data/processed/rejected_rows.csv
 logs/
 exports/
 
