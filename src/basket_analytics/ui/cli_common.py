@@ -9,6 +9,7 @@ from typing import TypeVar
 from basket_analytics.activity_log import ActivityLogger
 from basket_analytics.config import AppConfig
 from basket_analytics.exceptions import BasketSystemError
+from basket_analytics.paths import relative_paths
 
 EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
@@ -54,6 +55,16 @@ def run_recorded(
             raise
         activity.record_success(operation, params, describe(result))
     return result
+
+
+def message_of(error: BasketSystemError) -> str:
+    """The error's message on one line, files named relative to the working directory.
+
+    The command line prints it after ``Error:`` and the dashboard shows it in an error box,
+    so both say the same. The layers below name files by absolute path; see
+    :mod:`basket_analytics.paths`.
+    """
+    return relative_paths(" ".join(str(error).split()))
 
 
 def display_path(path: Path) -> str:

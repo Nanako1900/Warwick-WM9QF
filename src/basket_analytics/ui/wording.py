@@ -4,6 +4,7 @@ Kept apart from the pages so that each wording can be tested without Streamlit. 
 describe what customers bought, never sales or revenue, which the data do not contain.
 """
 
+from collections import Counter
 from collections.abc import Mapping
 
 from basket_analytics.algorithms.familywise import (
@@ -53,6 +54,14 @@ ADJUSTED_P_NOTE = (
 )
 """How to read the annotation columns, under the recommendation table (docs/04 §7.2a)."""
 
+REACH_GUIDANCE = (
+    "On the full dataset two steps already reach nearly every item that keeps a link at the "
+    "chosen minimum (from sausage in the basket scope: all 45 such items at the default "
+    "minimum of 30, and 165 of the other 166 items at 1), so the table mainly separates "
+    "direct neighbours, at step 1, from items one step further away."
+)
+"""How far the breadth-first traversal reaches on the real data (docs/04 ALG-4)."""
+
 
 def count_of(count: int, noun: str) -> str:
     """``count`` and ``noun``, the noun in the plural (with ``s``) unless the count is 1."""
@@ -93,6 +102,31 @@ def empty_recommendations(item: str, min_count: int, scope: Scope) -> str:
         f"other item shares at least {min_count:,} {unit} with it. Lower the minimum "
         "co-occurrence to see weaker pairs, keeping in mind that pairs seen only a few times "
         "are not reliable."
+    )
+
+
+def reach_counts(hops: Mapping[str, int], steps: int) -> str:
+    """How many items are reached in all and at each step up to ``steps`` (ALG-4).
+
+    Args:
+        hops: Each item reached mapped to its distance in steps, the start item at 0.
+        steps: The largest number of steps that was asked for; a step that reaches nothing
+            new is reported with 0 items.
+    """
+    per_step = Counter(hops.values())
+    numbers = range(1, steps + 1)
+    total = sum(per_step[step] for step in numbers)
+    each = "; step ".join(f"{step}: {count_of(per_step[step], 'item')}" for step in numbers)
+    return f"{count_of(total, 'item')} within {count_of(steps, 'step')}. Step {each}."
+
+
+def empty_reach(item: str, min_weight: int, scope: Scope) -> str:
+    """Why nothing can be reached from an item, and what to try instead (ALG-4)."""
+    unit = _UNIT[scope]
+    return (
+        f"'{item}' shares at least {min_weight:,} {unit} with no other item, so nothing can "
+        "be reached from it at this minimum. Lower the minimum to follow weaker links, keeping "
+        "in mind that links seen only a few times are not reliable."
     )
 
 

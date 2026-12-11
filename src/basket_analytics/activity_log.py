@@ -2,7 +2,8 @@
 
 Each record is one line: timestamp, level, operation name, a parameter summary and the
 result. Failures additionally carry the full traceback on the following lines. Member
-numbers in the dataset are pseudonymous, so the log contains no personal data.
+numbers in the dataset are pseudonymous, so the log contains no personal data, and paths
+under the working directory are written relative to it (:mod:`basket_analytics.paths`).
 
 :func:`read_recent_records` reads the newest records back for the dashboard's Activity log
 page, leaving the tracebacks in the file.
@@ -17,6 +18,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from basket_analytics.exceptions import ConfigError, InvalidInputError
+from basket_analytics.paths import relative_paths
 
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 DEFAULT_MAX_BYTES = 1_000_000
@@ -59,6 +61,18 @@ class ActivityRecord:
     detail: str
 
 
+class _RelativePathFormatter(logging.Formatter):
+    """Formats records as :data:`LOG_FORMAT`, with paths under the working directory relative.
+
+    The whole text is shortened, the traceback of a failure included, because the exception
+    messages in it name files by their absolute path.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format ``record``, then show the paths in it relative to the working directory."""
+        return relative_paths(super().format(record))
+
+
 class ActivityLogger:
     """Writes user operations and their outcomes to a size-rotated log file."""
 
@@ -85,7 +99,7 @@ class ActivityLogger:
             )
         except OSError as error:
             raise ConfigError(f"Cannot open activity log {log_file}: {error.strerror}") from error
-        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        handler.setFormatter(_RelativePathFormatter(LOG_FORMAT))
         # A private logger, deliberately not registered with logging.getLogger(): each
         # ActivityLogger owns exactly one handler, so constructing it again (for example on a
         # Streamlit rerun) can never stack duplicate handlers on a shared global logger.

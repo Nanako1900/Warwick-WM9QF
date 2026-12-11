@@ -1,0 +1,20 @@
+# Streamlit settings for the dashboard.
+#
+# Streamlit reads a .streamlit/config.toml next to the script it runs, after the user's
+# ~/.streamlit/config.toml and the working directory's .streamlit/config.toml, so these
+# settings apply however and from wherever the dashboard is started. Command-line flags
+# (`streamlit run ... --server.port 8765`) and STREAMLIT_* environment variables still win.
+
+[theme]
+# Always light, whatever the computer's own light or dark setting.
+base = "light"
+
+[browser]
+# Send no usage statistics to Streamlit.
+gatherUsageStats = false
+
+[server]
+# Listen on this computer only: the Manage page changes the data.
+address = "localhost"
+# Do not ask for an email address in the terminal the first time Streamlit runs.
+showEmailPrompt = false

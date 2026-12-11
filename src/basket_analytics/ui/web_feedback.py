@@ -26,7 +26,7 @@ import streamlit as st
 from basket_analytics.activity_log import ActivityLogger
 from basket_analytics.config import AppConfig
 from basket_analytics.exceptions import BasketSystemError, ConfigError
-from basket_analytics.ui.cli_common import run_recorded
+from basket_analytics.ui.cli_common import message_of, run_recorded
 
 Params = Mapping[str, object]
 """The inputs of an operation, as recorded in the activity log."""
@@ -74,11 +74,6 @@ class PendingAction:
     confirm_label: str
     action: Callable[[], str]
     params: Params = field(default_factory=dict[str, object])
-
-
-def message_of(error: BasketSystemError) -> str:
-    """The error's message on one line, as the command line prints it."""
-    return " ".join(str(error).split())
 
 
 def guarded(

@@ -4,7 +4,8 @@ The recommendation table of docs/04 §4 (ALG-1) for a chosen item, k, ranking me
 co-occurrence and scope, each row with the statistical annotation of docs/04 §7.4 from the
 saved validation result; the validation can be run from here and is saved for later sessions
 (FR-4.13). Below it the hub items (ALG-3), the most common pairs (ALG-2) and triples (ALG-5),
-and the charts CH-5 and CH-7. Everything comes from the cached :class:`AlgorithmService`.
+the items within a few steps of the chosen item (ALG-4, FR-5.8), and the charts CH-5 and
+CH-7. Everything comes from the cached :class:`AlgorithmService`.
 """
 
 from dataclasses import dataclass
@@ -36,12 +37,15 @@ VALIDATE = "validate"
 RECOMMEND = "recommend"
 MAX_K = 50
 LOWEST_MIN_COUNT = 1
+MAX_STEPS = 3  # on the full dataset a third step adds at most a handful of items (ALG-4)
+DEFAULT_STEPS = 2
 SCOPE_LABELS = {
     Scope.BASKET: "Basket: one member's shopping on one day",
     Scope.MEMBER: "Member: everything one member ever bought",
 }
 
 _MIN_COUNT_KEY = "relationships_min_count"
+_MIN_WEIGHT_KEY = "relationships_min_weight"
 
 # The state of the saved validation result for a scope, and the result if there is one.
 Saved = tuple[SavedState, StoredValidation | None]
@@ -72,6 +76,7 @@ def render() -> None:
     _recommendations(config, choice, saved)
     _validation_section(config, choice.scope, saved)
     _graph_rankings(config, choice)
+    _reach(config, choice)
     _charts(config, saved)
 
 
@@ -237,6 +242,53 @@ def _graph_rankings(config: AppConfig, choice: Choice) -> None:
     )
     if triples is not None:
         show_table(frames.triples_frame(triples, scope), "No three items reach the minimum.")
+
+
+def _reach(config: AppConfig, choice: Choice) -> None:
+    """The items within a few steps of the chosen one over strong links (ALG-4, FR-5.8)."""
+    st.subheader(f"Within a few steps of {choice.item}")
+    st.caption(wording.REACH_GUIDANCE)
+    steps_column, weight_column = st.columns(2)
+    steps = steps_column.number_input(
+        "Steps", min_value=1, max_value=MAX_STEPS, value=DEFAULT_STEPS, key="relationships_steps"
+    )
+    min_weight = weight_column.number_input(
+        "Minimum co-occurrence of each link",
+        min_value=LOWEST_MIN_COUNT,
+        value=config.analytics.bfs_min_weight,
+        key=_MIN_WEIGHT_KEY,
+    )
+    params = {
+        "item": choice.item,
+        "steps": steps,
+        "min_weight": min_weight,
+        "scope": choice.scope.value,
+    }
+    hops = guarded(
+        config,
+        "related_within",
+        params,
+        lambda: algorithms(config).related_within(choice.item, steps, min_weight, choice.scope),
+    )
+    if hops is None:
+        return
+    table = frames.reach_frame(hops)
+    if table.empty:
+        st.warning(wording.empty_reach(choice.item, min_weight, choice.scope))
+        if min_weight > LOWEST_MIN_COUNT:
+            st.button(
+                f"Lower the minimum to {LOWEST_MIN_COUNT}",
+                key="relationships_reach_lower",
+                on_click=_lower_min_weight,
+            )
+        return
+    st.caption(wording.reach_counts(hops, steps))
+    show_table(table)
+
+
+def _lower_min_weight() -> None:
+    """Set the reach section's minimum to its lowest value, as for the recommendations."""
+    st.session_state[_MIN_WEIGHT_KEY] = LOWEST_MIN_COUNT
 
 
 def _charts(config: AppConfig, saved: Saved) -> None:

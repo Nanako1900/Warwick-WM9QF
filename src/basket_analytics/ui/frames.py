@@ -201,6 +201,20 @@ def triples_frame(triples: Sequence[ItemTriple], scope: Scope) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["item_a", "item_b", "item_c", _TOGETHER[scope]])
 
 
+def reach_frame(hops: Mapping[str, int]) -> pd.DataFrame:
+    """Items reachable from a start item and the steps to each, nearest first (ALG-4).
+
+    Args:
+        hops: Each item reached mapped to its distance in steps, the start item at 0, as
+            :meth:`AlgorithmService.related_within` returns them.
+
+    Returns:
+        One row per item other than the start, by steps and then by name.
+    """
+    rows = sorted((steps, item) for item, steps in hops.items() if steps > 0)
+    return pd.DataFrame([(item, steps) for steps, item in rows], columns=["item", "steps"])
+
+
 def indicator_frame(result: ValidationResult) -> pd.DataFrame:
     """The global indicators and basket-composition measures, real against shuffled."""
     comparisons = [*result.comparisons, *result.composition]
