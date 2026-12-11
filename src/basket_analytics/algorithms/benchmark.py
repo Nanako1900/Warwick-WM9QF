@@ -3,9 +3,9 @@
 The functions only measure and return result rows; saving them as CSV and drawing charts is
 the job of the command-line ``benchmark`` subcommand. Inputs are generated from a fixed seed.
 
-1. :func:`time_graph_build`: graph construction on synthetic baskets at 1x, 2x, 4x and 8x the
-   size of the real data, using a supplied basket-size distribution. Expected to grow about
-   linearly, since basket sizes are bounded.
+1. :func:`time_graph_build`: graph construction on 1, 2, 4 and 8 times as many synthetic
+   baskets as the real data has, each multiple keeping the supplied basket-size distribution.
+   Expected to grow about linearly, since basket sizes are bounded.
 2. :func:`time_top_k`: :func:`~basket_analytics.algorithms.heap.top_k` against sorting
    everything, for 10^2 to 10^6 candidates and k = 10, with the peak extra memory of each.
 3. :func:`time_pair_ranking`: building the graph and taking its k heaviest pairs, the

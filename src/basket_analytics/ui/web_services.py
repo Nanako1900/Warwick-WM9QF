@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from matplotlib.figure import Figure
-from streamlit.column_config import NumberColumn
+from streamlit.column_config import NumberColumn, TextColumn
 
 from basket_analytics.analytics.algorithm_service import AlgorithmService
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
@@ -33,6 +33,7 @@ from basket_analytics.exceptions import ConfigError, ExportError
 from basket_analytics.storage.console import SqlConsole
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
+from basket_analytics.ui import frames
 from basket_analytics.ui.cli_common import IDENTIFIER_SUFFIX
 from basket_analytics.ui.web_feedback import guarded, message_of
 from basket_analytics.visualisation.charts import VisualisationService
@@ -155,19 +156,32 @@ def show_table(
     """Show a table without the row index, or ``empty_message`` if it has no rows.
 
     Whole numbers get thousands separators, as on the command line, except identifiers;
-    ``formats`` gives a printf-style display format for particular columns.
+    ``formats`` gives a printf-style display format for particular columns. A column with a
+    missing value is written out as text with ``NULL`` for it (:func:`frames.with_visible_nulls`),
+    numbers aligned to the right, and every text column is as wide as its longest text
+    (:func:`frames.text_column_widths`).
     """
     if frame.empty:
         st.caption(empty_message)
         return
+    styles = formats or {}
+    shown, numeric_text = frames.with_visible_nulls(frame, styles)
     columns = {
         str(column): NumberColumn(format=WHOLE_NUMBER_FORMAT)
-        for column in frame.columns
-        if pd.api.types.is_integer_dtype(frame[column])
+        for column in shown.columns
+        if pd.api.types.is_integer_dtype(shown[column])
         and not str(column).endswith(IDENTIFIER_SUFFIX)
     }
-    columns.update({name: NumberColumn(format=style) for name, style in (formats or {}).items()})
-    st.dataframe(frame, hide_index=True, width="content", column_config=columns)
+    columns.update(
+        {name: NumberColumn(format=style) for name, style in styles.items() if name in shown}
+    )
+    columns.update(
+        {
+            name: TextColumn(width=width, alignment="right" if name in numeric_text else None)
+            for name, width in frames.text_column_widths(shown).items()
+        }
+    )
+    st.dataframe(shown, hide_index=True, width="content", column_config=columns)
 
 
 def show_figure(figure: Figure, description: str) -> None:

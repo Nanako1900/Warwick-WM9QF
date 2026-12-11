@@ -30,9 +30,15 @@ _STATE_TEXT: Mapping[SavedState, str] = {
         "No validation result has been saved for this scope yet, so the verdict column is "
         "empty. Run the validation below, or `basket-analytics validate` in a terminal."
     ),
+    SavedState.OTHER_DATABASE: (
+        "The saved validation result was computed on another database (a result belongs to "
+        "the database it was computed on), so this database has none yet and the verdict "
+        "column is empty. Run the validation below."
+    ),
     SavedState.STALE: (
-        "The saved validation result describes data that have changed since (or was written "
-        "by an older version of the program), so it is not used. Run the validation again."
+        "The data have changed since the saved validation result was computed (or it was "
+        "written by an older version of the program), so it is not used. Run the validation "
+        "again."
     ),
     SavedState.CURRENT: "The saved validation result describes the data as they are now.",
 }
@@ -49,18 +55,20 @@ ADJUSTED_P_NOTE = (
     "Adjusted p: the share of shuffles in which some pair of the same family is at least as "
     "far above its chance level as this pair, which allows for the thousands of pairs "
     f"compared. Below {CLEAR_P_VALUE:g} the verdict is beyond chance, below "
-    f"{BORDERLINE_P_VALUE:g} borderline, otherwise within chance. A lift at or below 1 means "
-    "the items are bought together no more often than if they were independent."
+    f"{BORDERLINE_P_VALUE:g} borderline (not robust to the number of shuffles), otherwise "
+    "within chance. A lift at or below 1 means the items are bought together no more often "
+    "than if they were independent."
 )
 """How to read the annotation columns, under the recommendation table."""
 
 REACH_GUIDANCE = (
-    "On the full dataset two steps already reach nearly every item that keeps a link at the "
-    "chosen minimum (from sausage in the basket scope: all 45 such items at the default "
-    "minimum of 30, and 165 of the other 166 items at 1), so the table mainly separates "
-    "direct neighbours, at step 1, from items one step further away."
+    "The first step reaches the items that share at least the minimum co-occurrence with the "
+    "chosen item, the next step the items that share it with an item of the step before, and "
+    "so on; an item without a link at the minimum is never reached. When the steps reach "
+    "most of the items that have such a link, the table mainly tells direct neighbours from "
+    "items further away."
 )
-"""How far the breadth-first traversal reaches on the real data (ALG-4)."""
+"""How to read the breadth-first table; true for any item and any data (ALG-4)."""
 
 
 def count_of(count: int, noun: str) -> str:
@@ -105,19 +113,25 @@ def empty_recommendations(item: str, min_count: int, scope: Scope) -> str:
     )
 
 
-def reach_counts(hops: Mapping[str, int], steps: int) -> str:
-    """How many items are reached in all and at each step up to ``steps`` (ALG-4).
+def reach_counts(hops: Mapping[str, int], steps: int, linked_others: int) -> str:
+    """How many of the reachable items the steps reached, in all and at each step (ALG-4).
 
     Args:
         hops: Each item reached mapped to its distance in steps, the start item at 0.
         steps: The largest number of steps that was asked for; a step that reaches nothing
             new is reported with 0 items.
+        linked_others: The items other than the start with at least one link at the
+            minimum: the most that any number of steps could reach.
     """
     per_step = Counter(hops.values())
     numbers = range(1, steps + 1)
     total = sum(per_step[step] for step in numbers)
+    verb = "is" if total == 1 else "are"
     each = "; step ".join(f"{step}: {count_of(per_step[step], 'item')}" for step in numbers)
-    return f"{count_of(total, 'item')} within {count_of(steps, 'step')}. Step {each}."
+    return (
+        f"{total:,} of the {linked_others:,} other {'item' if linked_others == 1 else 'items'} "
+        f"with a link at this minimum {verb} within {count_of(steps, 'step')}. Step {each}."
+    )
 
 
 def empty_reach(item: str, min_weight: int, scope: Scope) -> str:

@@ -211,6 +211,15 @@ class AlgorithmService:
         graph = self._snapshot(scope).graph
         return graph.breadth_first(normalise_item_name(item), max_hops, min_weight)
 
+    def linked_items(self, min_weight: int = 1, scope: Scope = Scope.BASKET) -> int:
+        """How many items have at least one link of ``min_weight`` (ALG-4).
+
+        Only these items can be reached by :meth:`related_within` at that minimum, so the
+        number tells how much of the graph a traversal has covered.
+        """
+        edges = self._snapshot(scope).graph.edges(min_weight)
+        return len({item for edge in edges for item in (edge.first, edge.second)})
+
     def frequent_triples(
         self, k: int, min_count: int, scope: Scope = Scope.BASKET
     ) -> list[ItemTriple]:

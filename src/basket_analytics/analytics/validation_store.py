@@ -2,9 +2,11 @@
 
 The null model takes seconds on the real data, so the ``validate`` command runs it once and
 saves the result here; the dashboard loads it to label recommendations without recomputing
-it. Each file records the data version the result was computed for, so a result for data that
-have changed since is recognised as stale, as are the seed, the number of
-shuffles, the scope and when it was computed.
+it. Each file records the data version the result was computed for, with the seed, the
+number of shuffles, the scope and when it was computed. The data version names the database
+file (its instance identifier) and the state of its data, so a result copied from another
+database, such as the one committed with the evidence, is told apart from a result for this
+database whose data have changed since.
 
 Format: one UTF-8 JSON file per scope, ``<evidence_dir>/algorithms/validation_<scope>.json``:
 a header (format version, scope, time, data version, seed, shuffles) and the result in the
@@ -47,8 +49,12 @@ class SavedState(StrEnum):
     MISSING = "missing"
     """Nothing has been saved: run ``validate``."""
 
+    OTHER_DATABASE = "other database"
+    """Saved for a different database file, such as the one a copied result came from, or
+    this one before it was deleted and rebuilt: there is no result for this one yet."""
+
     STALE = "stale"
-    """Saved for data that have changed since, or in an older file format: rerun ``validate``."""
+    """Saved for this database before its data changed, or in an older file format."""
 
     CURRENT = "current"
     """Saved for the data as they are now."""
@@ -156,6 +162,8 @@ class ValidationStore:
         if not self.path(scope).exists():
             return SavedState.MISSING
         stored = self.load(scope)
+        if stored is not None and stored.data_version.instance_id != version.instance_id:
+            return SavedState.OTHER_DATABASE
         if stored is None or not stored.is_current(version):
             return SavedState.STALE
         return SavedState.CURRENT

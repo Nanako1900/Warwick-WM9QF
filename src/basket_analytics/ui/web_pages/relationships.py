@@ -73,7 +73,7 @@ def render() -> None:
     if choice is None:
         return
     saved = _saved_validation(config, choice.scope)
-    _recommendations(config, choice, saved)
+    _recommendations(config, choice)
     _validation_section(config, choice.scope, saved)
     _graph_rankings(config, choice)
     _reach(config, choice)
@@ -143,12 +143,13 @@ def _saved_validation(config: AppConfig, scope: Scope) -> Saved:
     return (SavedState.MISSING, None) if saved is None else saved
 
 
-def _recommendations(config: AppConfig, choice: Choice, saved: Saved) -> None:
-    """The recommendation table, or why there is none."""
+def _recommendations(config: AppConfig, choice: Choice) -> None:
+    """The recommendation table, or why there is none.
+
+    The rows carry the verdicts of the saved validation if :func:`_saved_validation` found a
+    current one; the finding for the whole dataset is shown with the validation, not here.
+    """
     st.subheader(f"Bought together with {choice.item}")
-    state, stored = saved
-    if state is SavedState.CURRENT and stored is not None:
-        st.markdown(wording.validation_finding(stored.result))
     params = {"item": choice.item, "k": choice.k, "metric": choice.metric}
     rows = guarded(
         config,
@@ -189,6 +190,8 @@ def _validation_section(config: AppConfig, scope: Scope, saved: Saved) -> None:
     show_flash(VALIDATE)
     state, stored = saved
     st.markdown(f"**State: {state.value}.** {wording.validation_state_text(state)}")
+    if state is SavedState.CURRENT and stored is not None:
+        st.markdown(f"**For the whole dataset:** {wording.validation_finding(stored.result)}")
     if stored is not None:
         st.caption(wording.stored_validation_details(stored))
     settings = config.validation
@@ -197,7 +200,8 @@ def _validation_section(config: AppConfig, scope: Scope, saved: Saved) -> None:
         return
     spinner = (
         f"Shuffling the data {settings.shuffles:,} times. On the full dataset 1,000 shuffles "
-        "take about a minute; the page waits until they are done."
+        "take about 45 seconds on the development machine (36 seconds with "
+        "`basket-analytics validate`); the page waits until they are done."
     )
     params = {"scope": scope.value, "shuffles": settings.shuffles, "seed": settings.seed}
     with st.spinner(spinner, show_time=True):
@@ -282,7 +286,14 @@ def _reach(config: AppConfig, choice: Choice) -> None:
                 on_click=_lower_min_weight,
             )
         return
-    st.caption(wording.reach_counts(hops, steps))
+    linked = guarded(
+        config,
+        "linked_items",
+        params,
+        lambda: algorithms(config).linked_items(min_weight, choice.scope),
+    )
+    if linked is not None:
+        st.caption(wording.reach_counts(hops, steps, linked - 1))  # all but the chosen item
     show_table(table)
 
 

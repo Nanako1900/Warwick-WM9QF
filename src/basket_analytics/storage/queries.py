@@ -8,7 +8,7 @@ row; members and items are counted from the transaction tables, not from ``membe
 """
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from basket_analytics.exceptions import InvalidInputError
@@ -18,6 +18,10 @@ UNLIMITED = -1
 """Value of ``:n`` that makes ``LIMIT :n`` return every row (SQLite's convention)."""
 
 
+BEYOND_REQUIREMENTS = "beyond the requirements"
+"""The :attr:`NamedQuery.requirement` of a query that no requirement asks for."""
+
+
 @dataclass(frozen=True)
 class NamedQuery:
     """One entry of the query library.
@@ -25,9 +29,11 @@ class NamedQuery:
     Attributes:
         query_id: ``"Q01"`` to ``"Q14"``.
         title: Short English title.
-        purpose: What the query answers and which requirement it serves.
+        purpose: What the query answers, in one sentence, as the dashboard shows it.
         sql: The statement, with named placeholders.
         parameters: Names of the placeholders, all of which must be supplied.
+        requirement: The identifiers of the requirements it serves, such as ``"FR-4.4"``,
+            or :data:`BEYOND_REQUIREMENTS`; kept for the evidence file.
     """
 
     query_id: str
@@ -35,6 +41,12 @@ class NamedQuery:
     purpose: str
     sql: str
     parameters: tuple[str, ...] = ()
+    requirement: str = field(kw_only=True)
+
+    @property
+    def traced_purpose(self) -> str:
+        """The purpose followed by the requirement, as the evidence file states it."""
+        return f"{self.purpose.removesuffix('.')} ({self.requirement})."
 
     def bind(self, params: Mapping[str, SqlValue] | None) -> dict[str, SqlValue]:
         """Return the parameters to execute with, after checking their names.
@@ -240,98 +252,106 @@ NAMED_QUERIES = (
         "Q01",
         "Dataset overview",
         "Units, basket lines, members, items and baskets, all counted from the transaction "
-        "tables, and the first and last basket date (FR-4.1).",
+        "tables, and the first and last basket date.",
         _Q01,
+        requirement="FR-4.1",
     ),
     NamedQuery(
         "Q02",
         "Most purchased items",
         "The :n items with the most units, with the number of baskets containing each; "
-        "ties by name (FR-4.2).",
+        "ties by name.",
         _Q02,
         _LIMIT,
+        requirement="FR-4.2",
     ),
     NamedQuery(
         "Q03",
         "Least purchased items",
-        "The :n items with the fewest units; ties by name (FR-4.2).",
+        "The :n items with the fewest units; ties by name.",
         _Q03,
         _LIMIT,
+        requirement="FR-4.2",
     ),
     NamedQuery(
         "Q04",
         "Most active members",
         "The :n members with the most baskets, with their units; ties by units, then by "
-        "member number (FR-4.3).",
+        "member number.",
         _Q04,
         _LIMIT,
+        requirement="FR-4.3",
     ),
     NamedQuery(
         "Q05",
         "Baskets per month",
-        "Baskets in each month and the change from the previous month, using LAG (FR-4.4).",
+        "Baskets in each month and the change from the previous month, using LAG.",
         _Q05,
+        requirement="FR-4.4",
     ),
-    NamedQuery("Q06", "Baskets per day", "Baskets on each day (FR-4.4).", _Q06),
+    NamedQuery("Q06", "Baskets per day", "Baskets on each day.", _Q06, requirement="FR-4.4"),
     NamedQuery(
         "Q07",
         "Basket size distribution",
-        "How many baskets hold each number of distinct items (FR-4.5).",
+        "How many baskets hold each number of distinct items.",
         _Q07,
+        requirement="FR-4.5",
     ),
     NamedQuery(
         "Q08",
         "Most common item pairs",
-        "Pairs of items by the number of baskets containing both, each pair once (FR-4.6).",
+        "Pairs of items by the number of baskets containing both, each pair once.",
         _Q08,
         _LIMIT,
+        requirement="FR-4.6",
     ),
     NamedQuery(
         "Q09",
         "Customers who bought this also bought",
         "Items sharing at least :min_count baskets with :item, with confidence and lift, "
-        "ordered by :metric (count, confidence or lift), then by name (FR-4.7).",
+        "ordered by :metric (count, confidence or lift), then by name.",
         _Q09,
         ("item", "min_count", "metric", "n"),
+        requirement="FR-4.7",
     ),
     NamedQuery(
         "Q10",
         "Repeat purchases",
-        "Members who bought the same item in more than one basket, with the number of such "
-        "items (FR-4.10).",
+        "Members who bought the same item in more than one basket, with the number of such items.",
         _Q10,
         _LIMIT,
+        requirement="FR-4.10",
     ),
     NamedQuery(
         "Q11",
         "Top items per month",
-        "Items ranked :n or better by units within each month, using RANK() (beyond the "
-        "requirements).",
+        "Items ranked :n or better by units within each month, using RANK().",
         _Q11,
         _LIMIT,
+        requirement=BEYOND_REQUIREMENTS,
     ),
     NamedQuery(
         "Q12",
         "Member activity",
-        "Baskets, units, distinct items and first and last basket date of every member "
-        "(FR-4.3, FR-4.12).",
+        "Baskets, units, distinct items and first and last basket date of every member.",
         _Q12,
+        requirement="FR-4.3, FR-4.12",
     ),
     NamedQuery(
         "Q13",
         "Most common item triples",
-        "Sets of three items sharing at least :min_count baskets, by a three-way self-join "
-        "(FR-4.14).",
+        "Sets of three items sharing at least :min_count baskets, by a three-way self-join.",
         _Q13,
         ("min_count", "n"),
+        requirement="FR-4.14",
     ),
     NamedQuery(
         "Q14",
         "Member-level item pairs",
-        "Pairs of items by the number of members who bought both, in any of their baskets "
-        "(FR-4.15).",
+        "Pairs of items by the number of members who bought both, in any of their baskets.",
         _Q14,
         _LIMIT,
+        requirement="FR-4.15",
     ),
 )
 

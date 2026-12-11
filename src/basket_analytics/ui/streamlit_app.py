@@ -38,7 +38,9 @@ class PageEntry:
     help: str
 
 
-# Every page in navigation order; the first is the default page.
+# Every page in navigation order; the first is the default page. Streamlit serves the default
+# page at the root URL only: its url_path is reserved but not served, so /data shows "Page not
+# found" and then the Data page. There is no supported way to serve it at both addresses.
 PAGES = (
     PageEntry(
         "web_pages/data.py",

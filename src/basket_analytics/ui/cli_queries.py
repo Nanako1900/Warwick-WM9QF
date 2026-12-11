@@ -232,7 +232,7 @@ def _query_section(run: QueryRun) -> str:
     return "\n\n".join(
         [
             f"## {query.query_id} {query.title}",
-            query.purpose,
+            query.traced_purpose,
             f"Parameters: {_describe_params(run.params)}",
             _code_block("sql", query.sql),
             _row_count(run),

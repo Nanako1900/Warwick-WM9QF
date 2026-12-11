@@ -24,7 +24,7 @@ seed           = 20261209   # seed of the shuffles, so that a run can be repeate
 pair_threshold = 30         # pairs sharing at least this many baskets form the frequent family
 
 [benchmark]
-scales           = [1, 2, 4, 8]                         # synthetic data at these multiples of the real basket sizes
+scales           = [1, 2, 4, 8]                         # synthetic data with these multiples of the real number of baskets
 candidate_counts = [100, 1000, 10000, 100000, 1000000]  # candidates n for the bounded heap against a full sort
 top_k            = 10                                   # results kept by the heap, the sort, the graph and Q08
 repeats          = 3                                    # runs of each measurement (best, or median for lookups)

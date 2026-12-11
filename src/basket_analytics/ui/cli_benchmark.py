@@ -79,9 +79,10 @@ TOP_K_TITLE = "Top-k: bounded heap against a full sort"
 LOOKUPS_TITLE = "Lookups with and without indexes"
 PAIRS_TITLE = "Item pairs: SQL self-join (Q08) against the graph"
 SYNTHETIC_NOTE = (
-    "Every experiment runs on synthetic baskets. At each scale they copy the real number of "
-    "baskets of each size, the real (member, date) keys, and the real item frequencies (the "
-    "number of baskets holding each item): a basket's items are drawn by those frequencies. "
+    "Every experiment runs on synthetic baskets. At scale s there are s times as many baskets "
+    "of each size as the real data has, so the basket sizes follow the real distribution; "
+    "they reuse the real (member, date) keys, and each basket's items are drawn by the real "
+    "item frequencies (the number of baskets holding each item). "
     "The generator assumes that items are independent of each other given the basket size, "
     "so popular items stay popular but the real associations between items are not "
     "reproduced, and the pair counts differ from those of the real data."
@@ -186,9 +187,9 @@ def _settings_line(settings: BenchmarkSettings) -> str:
     counts = ", ".join(str(count) for count in settings.candidate_counts)
     runs = "1 run" if settings.repeats == 1 else f"{settings.repeats} runs"
     return (
-        f"Synthetic data at {scales} times the real basket sizes; top-k over n = {counts} "
-        f"candidates with k = {settings.top_k}; best of {runs} (median for the lookups); "
-        f"seed {settings.seed}."
+        f"Synthetic data with {scales} times as many baskets as the real data, following its "
+        f"basket sizes and item frequencies; top-k over n = {counts} candidates with "
+        f"k = {settings.top_k}; best of {runs} (median for the lookups); seed {settings.seed}."
     )
 
 

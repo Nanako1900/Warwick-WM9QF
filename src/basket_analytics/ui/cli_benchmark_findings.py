@@ -5,9 +5,9 @@ One sentence per experiment and a last one naming the slowest operation at the l
 true for any settings and any machine: a single scale, a heap that is never faster than the
 sort, ties, times of zero and experiments without results are stated as they are.
 
-Ratios are written "x times as long" (or as many, as large, as fast) with one decimal, so a
-ratio below 1 reads correctly too. A ratio over a time or size of zero is "infinitely many",
-or 1.0 if both are zero.
+Ratios are written "x times as long" (or as many, as large, as fast), with one decimal so a
+ratio below 1 reads correctly too, and without decimals from 100 up, where a tenth means
+nothing. A ratio over a time or size of zero is "infinitely many", or 1.0 if both are zero.
 """
 
 import math
@@ -18,6 +18,8 @@ from basket_analytics.analytics.benchmark_service import BenchmarkReport, ScaleR
 from basket_analytics.storage.sql_benchmark import LookupTiming
 
 FINDINGS_TITLE = "What the measurements show"
+WHOLE_RATIO = 100
+"""Ratios from this value up are written without decimals."""
 MS_PER_SECOND = 1_000
 GRAPH_PAIRS = "building the graph and taking its heaviest pairs"
 SQL_PAIRS = "the SQL self-join Q08"
@@ -183,7 +185,9 @@ def _times(numerator: float, denominator: float) -> str:
 
 
 def _multiple(ratio: float) -> str:
-    return f"{ratio:,.1f}" if math.isfinite(ratio) else "infinitely many"
+    if not math.isfinite(ratio):
+        return "infinitely many"
+    return f"{ratio:,.0f}" if ratio >= WHOLE_RATIO else f"{ratio:,.1f}"
 
 
 def _span(ratios: Iterable[float]) -> str:

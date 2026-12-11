@@ -9,6 +9,10 @@
 # Always light, whatever the computer's own light or dark setting.
 base = "light"
 
+[client]
+# Hide the developer options, including the Deploy button, from the toolbar and menu.
+toolbarMode = "viewer"
+
 [browser]
 # Send no usage statistics to Streamlit.
 gatherUsageStats = false

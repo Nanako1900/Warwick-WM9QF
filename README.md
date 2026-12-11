@@ -53,15 +53,22 @@ not sales.
 
 | Requirement | Version | Notes |
 |---|---|---|
-| Python | 3.11 or later | CI tests 3.11, 3.12 and 3.13; `.python-version` selects 3.12 for uv. |
+| Python | 3.11 or later | CI tests 3.11, 3.12, 3.13 and 3.14; `.python-version` selects 3.12 for uv. |
 | SQLite (the library Python's `sqlite3` module uses) | 3.35 or later | The import records each run with `INSERT ... RETURNING`, which older versions reject. |
 | uv (recommended) | tested with 0.11.6 | Only needed for the uv installation route. |
 
-The SQLite version comes with the Python build, not with this project. Check it with:
+The SQLite version comes with the Python build, not with this project. Check it with the
+first line after installing with uv, or the second with any Python (on macOS outside a virtual
+environment the command is `python3`, not `python`):
 
 ```bash
-python -c "import sqlite3; print(sqlite3.sqlite_version)"
+uv run python -c "import sqlite3; print(sqlite3.sqlite_version)"
+python3 -c "import sqlite3; print(sqlite3.sqlite_version)"
 ```
+
+The tests pass with SQLite 3.50 and 3.53. The query plans written into the evidence
+(`EXPLAIN QUERY PLAN` text) depend on the SQLite version: another version may word a step
+differently or choose another plan for a small table.
 
 CI runs on Ubuntu. On Windows, activate a virtual environment with `.venv\Scripts\activate`
 instead of `source .venv/bin/activate`.
@@ -123,11 +130,14 @@ output files. The time (NFR-2 allows 10 seconds) is that of the development mach
 with the computer; the activity log records it too.
 
 Step 3 prints `Starting the dashboard with config.toml. Stop it with Ctrl+C.`, then Streamlit
-prints `URL: http://localhost:8501` and opens it in the browser on the Data page. The dashboard
-listens on this computer only, not on the local network, because the Manage page changes the
-data; it opens in the light theme whatever the system setting, and sends no usage statistics. These settings are in
-`src/basket_analytics/ui/.streamlit/config.toml`, which Streamlit reads whatever the working
-directory. Step 2 is optional: the Data page's **Load dataset** button does the same.
+prints `URL: http://localhost:8501` and opens it in the browser on the Data page. Streamlit
+also prints a line like `Uvicorn server started on localhost:8501` and, on macOS, advice to
+install the Watchdog module for better performance; both are harmless and need no action. The
+dashboard listens on this computer only, not on the local network, because the Manage page
+changes the data; it opens in the light theme whatever the system setting, sends no usage
+statistics and hides Streamlit's developer options, such as the Deploy button. These settings
+are in `src/basket_analytics/ui/.streamlit/config.toml`, which Streamlit reads whatever the
+working directory. Step 2 is optional: the Data page's **Load dataset** button does the same.
 
 ## Command-line interface
 
@@ -147,23 +157,28 @@ are also logged with their full traceback. Paths below are the defaults from `co
 | `ingest` | Loads the CSV file, checks the three required columns, cleans the rows and replaces the database contents in one transaction; prints how long that took and the cleaning report. | `data/processed/basket.db`, `data/processed/cleaned_basket_lines.csv`, `data/processed/rejected_rows.csv` |
 | `summary` | Prints the overview figures and the most purchased items, least purchased items and most active members (`analytics.default_top_n` of each). | Nothing besides the log |
 | `queries` | Runs the named queries Q01 to Q14 with example parameters, and `EXPLAIN QUERY PLAN` for retrieval by member, by date range and by item. | `evidence/sql/named_queries.md` (SQL and first rows of each query, then the plans), `evidence/sql/Q01.csv` to `Q14.csv` (all rows), `evidence/sql/query_plans.csv` |
-| `charts` | Draws charts CH-1 to CH-7 as PNG files. CH-7 uses the result saved by `validate` if it matches the current data; otherwise the chart says to run `validate` first. | `evidence/charts/ch1_top_items.png`, `ch2_monthly_baskets.png`, `ch3_basket_sizes.png`, `ch4_top_members.png`, `ch5_cooccurrence_network.png`, `ch6_weekday_baskets.png`, `ch7_observed_vs_shuffled.png` |
-| `validate` | Runs the permutation null model at basket level with the `[validation]` settings and prints the real data against the shuffles, the frequent-pair family and the strongest frequent pair with its verdict. About half a minute with the default 1,000 shuffles. | `evidence/algorithms/validation_basket.json` (the saved result, reused by `charts` and the dashboard), `validation_summary.csv`, `validation_summary.md`, `ch7_observed_vs_shuffled.png` |
-| `benchmark` | Timing experiments with the `[benchmark]` settings: graph construction at 1, 2, 4 and 8 times the real data; the bounded heap against a full sort for 100 to 1,000,000 candidates (time and peak memory); retrieval by member, date range and item with and without indexes (with query plans); and the most common item pairs from the SQL self-join Q08 against the graph. The synthetic baskets follow the real basket-size distribution and are stored in temporary databases that are deleted afterwards. | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_top_k.csv`, `benchmark_graph_vs_sql.png`, `benchmark_heap_vs_sort.png`, `benchmark_summary.md` (the tables, what the measurements show, and the SQL with its query plans); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
+| `validate` | Runs the permutation null model at basket level with the `[validation]` settings and prints the real data against the shuffles, the frequent-pair family and the strongest frequent pair with its verdict. With the default 1,000 shuffles this took 36 seconds on the full dataset on the development machine (about 45 seconds from the dashboard). Run it before `charts`. | `evidence/algorithms/validation_basket.json` (the saved result, reused by `charts` and the dashboard), `validation_summary.csv`, `validation_summary.md`, `ch7_observed_vs_shuffled.png` |
+| `charts` | Draws charts CH-1 to CH-7 as PNG files. CH-7 needs the result saved by `validate` for this database and its current data; without one, `charts` draws CH-1 to CH-6, leaves any existing CH-7 file as it is, and says why (no result yet, a result for a different database, or data changed since) and to run `validate` first. | `evidence/charts/ch1_top_items.png`, `ch2_monthly_baskets.png`, `ch3_basket_sizes.png`, `ch4_top_members.png`, `ch5_cooccurrence_network.png`, `ch6_weekday_baskets.png`, `ch7_observed_vs_shuffled.png` |
+| `benchmark` | Timing experiments with the `[benchmark]` settings: graph construction with 1, 2, 4 and 8 times as many baskets as the real data; the bounded heap against a full sort for 100 to 1,000,000 candidates (time and peak memory); retrieval by member, date range and item with and without indexes (with query plans); and the most common item pairs from the SQL self-join Q08 against the graph. The synthetic baskets follow the real basket-size distribution and item frequencies and are stored in temporary databases that are deleted afterwards. | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_top_k.csv`, `benchmark_graph_vs_sql.png`, `benchmark_heap_vs_sort.png`, `benchmark_summary.md` (the tables, what the measurements show, and the SQL with its query plans); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
 | `dashboard` | Starts the Streamlit dashboard with the same configuration file; returns when it stops (Ctrl+C). | Nothing itself |
 
 Every command except `ingest` and `dashboard` needs imported data. To regenerate all evidence
-files: `ingest`, `validate`, `charts`, `queries`, `benchmark`.
+files: `ingest`, `validate`, `charts`, `queries`, `benchmark`. A saved validation result
+belongs to the database it was computed on: the one in `evidence/` describes the author's
+database, so after a fresh clone and `ingest`, run `validate` before `charts`.
 
 ## Dashboard
 
 Start it with `uv run basket-analytics dashboard` (or `basket-analytics dashboard` in an active
 pip environment). Equivalent direct form, which also accepts Streamlit options such as
-`--server.port`:
+`--server.port`; they go before `--`, and what follows `--` is for the dashboard itself:
 
 ```bash
-uv run streamlit run src/basket_analytics/ui/streamlit_app.py -- --config config.toml
+uv run streamlit run src/basket_analytics/ui/streamlit_app.py --server.port 8502 -- --config config.toml
 ```
+
+Open the dashboard at the address Streamlit prints; the Data page is the start page at that
+address. Other pages have their own addresses, such as `/browse`.
 
 The navigation lists seven pages. Every page except Data and Activity log asks for the data to be
 loaded first. Inputs are checked before anything runs and problems appear as messages on the
@@ -172,13 +187,13 @@ activity log.
 
 | Page | What it does |
 |---|---|
-| Data | **Load dataset** runs the same pipeline as `ingest`. Once data exist the button becomes **Refresh dataset** and asks for confirmation first, stating how much is stored, because a refresh rebuilds the database and discards changes made on the Manage page. Shows the cleaning report of a load made in the session with the time the load took, the size of each table and the recent imports. |
+| Data | **Load dataset** runs the same pipeline as `ingest`. Once data exist the button becomes **Refresh dataset** and asks for confirmation first, stating how much is stored, because a refresh rebuilds the database and discards changes made on the Manage page. After a load in the session, **Cleaning report of the last load**: the counts of rejected rows, duplicates, basket lines and units, the rows before and after each cleaning step, the quantity distribution, the item names changed by normalisation (quoted, so removed spaces show), and how long the load took. Then the rows in each table and the recent imports (when and from which file, then the row counts). |
 | Browse | The cleaned basket lines, `ui.page_size` (50) per page, in date, member and item order. Filters, combined with AND: member number, item name contains, date range, year and month, basket size range, item bought in at least N baskets. **Export filtered CSV** writes `exports/filtered_basket_lines.csv` and offers it for download. |
 | Analytics | Overview figures; rankings of the most and least purchased items, the most active members and repeat purchases (length adjustable); baskets per month; basket sizes; charts CH-1 to CH-4 and CH-6. Exports: the statistics tables to `exports/statistics/` (one CSV each) and `exports/basket_statistics.xlsx` (one sheet each); the AI-ready tables to `exports/ai_ready/member_features.csv` (one row per member) and `exports/ai_ready/basket_transactions.csv` (one row per basket). |
 | Relationships | "Bought together with" an item: choose the item, k, the ranking metric (count, confidence or lift), the minimum co-occurrence and the scope (basket: one member on one day; member: everything a member ever bought). Each related item is annotated with its verdict from the saved validation result when that result matches the current data. A button runs the validation for the chosen scope and saves it to `evidence/algorithms/validation_<scope>.json`. Below: hub items, most common pairs, most common triples; the items within 1 to 3 steps of the chosen item over links of at least a minimum co-occurrence (default `analytics.bfs_min_weight`), with the number at each step; and charts CH-5 (co-occurrence network) and CH-7 (real against shuffled data). |
 | SQL | Run a named query (Q01 to Q14, parameters editable) or type one statement of your own; show its rows or its `EXPLAIN QUERY PLAN`. |
 | Manage | Add, change and delete records (see below). |
-| Activity log | The most recent operations from `logs/activity.log`, newest first, with their inputs and outcome. Works before any data are loaded. |
+| Activity log | The most recent operations from `logs/activity.log`, newest first, with their inputs and outcome: level `INFO` for a success, `WARNING` for a refused request (an invalid value, a record that does not exist, a name already taken) and `ERROR` for any other failure. Works before any data are loaded. |
 
 **SQL console protections.** Statements typed on the SQL page run in a restricted console
 (`storage/console.py`, `storage/database.py`):
@@ -230,19 +245,20 @@ must contain every key.
 
 ## Quality gates and tests
 
-The same four checks run in CI on Python 3.11, 3.12 and 3.13:
+The same four checks run in CI on Python 3.11, 3.12, 3.13 and 3.14:
 
 ```bash
 uv run ruff check .                                              # lint
 uv run ruff format --check .                                     # formatting
 uv run pyright                                                   # type check, strict for src/
-uv run pytest --cov=basket_analytics --cov-report=term-missing   # tests with coverage
+uv run pytest --cov --cov-report=term-missing                    # tests with coverage
 ```
 
 In a pip environment, drop `uv run`. Pyright looks for the environment in `.venv`, so give the
 pip environment that name as shown above. Coverage must reach 85% (`fail_under` in
 `pyproject.toml`) and is measured over everything except the presentation layer `ui/`, which the
-UI tests exercise separately. Warnings fail the tests.
+UI tests exercise separately; `--cov` takes the package to measure from `pyproject.toml`
+(`source_pkgs`), so it is named only once. Warnings raised while tests run fail them.
 
 | Test directory | Contents |
 |---|---|
@@ -266,7 +282,7 @@ No test writes to `data/`, `evidence/`, `exports/` or `logs/`.
 ## Project structure and architecture
 
 ```text
-.github/workflows/ci.yml     CI: ruff, pyright and pytest on Python 3.11-3.13
+.github/workflows/ci.yml     CI: ruff, pyright and pytest on Python 3.11-3.14
 Supermarket_dataset_PAI.csv  Raw dataset (read-only input)
 config.toml                  All settings
 pyproject.toml               Package metadata, dependencies, ruff/pyright/pytest/coverage settings
@@ -296,8 +312,12 @@ tests/                       See above
 ```
 
 Created when the system runs: `data/processed/basket.db` (with its `-wal`, `-shm` and
-`-journal` files), `logs/` and `exports/`, all ignored by git; `evidence/` (files written by
-`queries`, `charts`, `validate` and `benchmark`). `ingest` also rewrites
+`-journal` files), `logs/` and `exports/` in the project root, all ignored by git; `evidence/`
+(files written by `queries`, `charts`, `validate` and `benchmark`, in `evidence/sql/`,
+`evidence/charts/` and `evidence/algorithms/`). Also under `evidence/`: `screenshots/` (the
+dashboard pages), `exports/` (copies of the files the dashboard's exports wrote: the filtered
+lines, the statistics tables and workbook, the AI-ready tables) and `terminal/` (what commands
+such as `ingest` and `benchmark` printed). `ingest` also rewrites
 `data/processed/cleaned_basket_lines.csv` and `rejected_rows.csv`; these two are kept in the
 repository as the cleaned dataset, and a fresh `ingest` of `Supermarket_dataset_PAI.csv`
 reproduces them byte for byte.
@@ -464,7 +484,7 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | EXT-4 | Handle invalid input with a readable message | `validation.py` `InputValidator`; `ui/form_inputs.py`; `exceptions.py` | `unit/test_validation.py`; `ui/test_form_inputs_and_wording.py`; `ui/test_pages_changes.py::test_ui_02_an_invalid_date_is_explained_and_nothing_is_added` | Messages on every page |
 | EXT-5 | Add, update and delete basket records | As FR-3.4 to FR-3.6 | As FR-3.4 to FR-3.6 | Manage page |
 | EXT-6 | Configuration file | `config.toml`; `config.py` `AppConfig` (read with `tomllib`) | `unit/test_config.py` | [Configuration](#configuration) |
-| EXT-7 | Unit tests | `tests/` (pytest, Hypothesis) | CI on Python 3.11, 3.12 and 3.13 | [Quality gates and tests](#quality-gates-and-tests) |
+| EXT-7 | Unit tests | `tests/` (pytest, Hypothesis) | CI on Python 3.11, 3.12, 3.13 and 3.14 | [Quality gates and tests](#quality-gates-and-tests) |
 | EXT-8 | README | `README.md` | — | This file |
 
 ### Non-functional requirements
@@ -476,15 +496,15 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | NFR-3 | Reliability: no user input makes the program crash | `ui/web_feedback.py` (`guarded`, `perform`); `ui/cli_common.py` (one `Error:` line, exit status 1) | `integration/test_cli.py::test_domain_error_gives_one_line_and_failure_code`, `::test_cli_03_bad_usage_prints_usage_and_fails`; `ui/test_pages.py::test_ui_02_a_refused_statement_shows_why_and_changes_nothing` | Messages on every page |
 | NFR-4 | Reliability: importing the same file again gives the same tables; ties are broken by a fixed rule | `BasketWriter.replace_all`; ties by name in `algorithms/heap.py` and in the named queries | `unit/test_repository.py::test_repo_02_importing_twice_gives_the_same_tables`; `integration/test_golden_ingest.py::test_second_import_changes_only_the_run_log`; `unit/test_heap.py::test_ties_prefer_the_alphabetically_earlier_name` | — |
 | NFR-5 | Maintainability: functions of at most 50 lines, files of at most 400 lines, nesting of at most 4 levels | Whole package (largest module 376 lines) | `ruff check .` (`PLR0915`: at most 50 statements per function; `C901`: complexity at most 10); `unit/test_architecture.py::test_nfr_5_no_source_file_is_longer_than_400_lines`, `::test_nfr_5_no_function_nests_compound_statements_more_than_4_deep` | — |
-| NFR-6 | Maintainability: at least 85% line coverage outside `ui/` | `pyproject.toml` (`fail_under = 85`, `ui/` omitted) | `pytest --cov=basket_analytics` (100% at present) | CI runs |
-| NFR-7 | Python 3.11 or later on macOS, Windows and Linux; paths through `pathlib` | `pyproject.toml` (`requires-python = ">=3.11"`); ruff rules `PTH` | CI on Ubuntu with Python 3.11, 3.12 and 3.13 | CI runs |
+| NFR-6 | Maintainability: at least 85% line coverage outside `ui/` | `pyproject.toml` (`fail_under = 85`, `ui/` omitted) | `pytest --cov` (100% at present) | CI runs |
+| NFR-7 | Python 3.11 or later on macOS, Windows and Linux; paths through `pathlib` | `pyproject.toml` (`requires-python = ">=3.11"`); ruff rules `PTH` | CI on Ubuntu with Python 3.11, 3.12, 3.13 and 3.14 | CI runs |
 | NFR-8 | Maintainability: the database or the interface can be replaced without changing analytics or algorithms | `BasketStore` protocol; the layers | `unit/test_architecture.py`; `test_store_01_*` | — |
 | NFR-9 | Traceability of every import (as FR-3.12) | `import_runs` table | As FR-3.12 | Data page (recent imports) |
 | NFR-10 | Cleaning never modifies its input; domain objects are frozen dataclasses | `DataCleaner`; `models.py` | `unit/test_cleaner.py` (`test_clean_09_*`); `unit/test_exceptions_and_models.py::test_domain_objects_are_frozen` | — |
-| NFR-11 | Scalability: measured behaviour at 1, 2, 4 and 8 times the data, and which operation becomes the bottleneck first | `analytics/benchmark_service.py`; `benchmark`; `ui/cli_benchmark_findings.py` (the findings, computed from the measurements) | `integration/test_benchmark_service.py::test_every_experiment_runs_at_every_scale`; `unit/test_benchmark_findings.py`; `integration/test_cli_benchmark.py::test_benchmark_summary_states_what_the_measurements_show_after_the_tables` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_summary.md` (section "What the measurements show"); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
+| NFR-11 | Scalability: measured behaviour with 1, 2, 4 and 8 times as many baskets, and which operation becomes the bottleneck first | `analytics/benchmark_service.py`; `benchmark`; `ui/cli_benchmark_findings.py` (the findings, computed from the measurements) | `integration/test_benchmark_service.py::test_every_experiment_runs_at_every_scale`; `unit/test_benchmark_findings.py`; `integration/test_cli_benchmark.py::test_benchmark_summary_states_what_the_measurements_show_after_the_tables` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_summary.md` (section "What the measurements show"); `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
 | NFR-12 | Readability: consistent naming, no magic numbers, docstrings on public interfaces | Whole package | `ruff check .` (rules `N`, `D`, `PLR2004`) | — |
 | NFR-13 | Type checking: pyright in strict mode without errors | `pyproject.toml` (`strict = ["src"]`) | `pyright` | CI runs |
-| NFR-14 | Continuous integration: ruff, pyright and pytest on Python 3.11, 3.12 and 3.13 on every push | `.github/workflows/ci.yml` | The workflow itself | GitHub Actions runs (badge at the top) |
+| NFR-14 | Continuous integration: ruff, pyright and pytest on Python 3.11, 3.12, 3.13 and 3.14 on every push | `.github/workflows/ci.yml` | The workflow itself | GitHub Actions runs (badge at the top) |
 | NFR-15 | Property-based tests of the graph and the heap | `tests/property/` (Hypothesis) | `property/test_graph_properties.py`; `property/test_heap_properties.py` | — |
 
 ## Troubleshooting
@@ -495,4 +515,5 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | `Error: No data has been imported yet: the database data/processed/basket.db does not exist. Load the dataset first.` | Run `basket-analytics ingest`, or use **Load dataset** on the Data page. The other dashboard pages say "No data has been imported yet. Go to the Data page and load the dataset first". |
 | `ingest` fails with `Error: Importing the cleaned data failed: ...` and an SQL syntax error (**Load dataset** shows the same message) | The SQLite library is older than 3.35. Check it with the command under [Requirements](#requirements) and use a Python build with a newer SQLite. |
 | Port 8501 is already in use | `dashboard` moves to the next free port (8502, ...) and prints the URL it uses. With an explicit `--server.port`, Streamlit stops with "Port ... is not available"; choose another port. |
-| `charts` prints "CH-7 shows no comparison" | No current validation result. Run `validate`, then `charts`. |
+| `charts` prints "CH-7 was not drawn: ..." | There is no validation result for this database and its current data: none was saved, the saved one belongs to another database (as after a fresh clone), or the data changed since. Run `validate`, then `charts`. CH-1 to CH-6 were written and the existing CH-7 file was left as it was. |
+| Opening `http://localhost:8501/data` shows "Page not found" | The Data page is the start page and Streamlit serves it only at the address itself (`http://localhost:8501/`); the dashboard then shows the Data page. |

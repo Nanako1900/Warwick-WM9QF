@@ -4,8 +4,9 @@ The figures are the ones the dashboard shows, drawn by :class:`VisualisationServ
 (FR-6.9, FR-6.10, FR-6.11), saved by :meth:`VisualisationService.save_all` under the
 names of :data:`~basket_analytics.visualisation.charts.CHART_FILES`. CH-7 compares the real
 data with the shuffles of the permutation null model: the result ``validate`` saved is used
-if it describes the data as they are now; otherwise CH-7 says how to get one, and the output
-names the state of the saved result.
+if it describes the data as they are now. Otherwise CH-7 is not drawn, so a CH-7 file that is
+already there (for example the one committed with the evidence) is not replaced by an empty
+chart, and the output says why and what to run.
 """
 
 from collections.abc import Mapping
@@ -26,15 +27,23 @@ CHARTS = "charts"
 CHART_DIR = "charts"
 """Subdirectory of the evidence directory for the chart files."""
 
+_LEFT_ALONE = "Any CH-7 file already there was left unchanged."
+
 VALIDATION_NOTES: Mapping[SavedState, str] = {
     SavedState.CURRENT: "CH-7 uses the saved validation result, which describes the current data.",
-    SavedState.STALE: (
-        "CH-7 shows no comparison: the saved validation result describes data that have "
-        "changed since. Run `validate` again, then `charts`."
-    ),
     SavedState.MISSING: (
-        "CH-7 shows no comparison: no validation result has been saved yet. Run `validate` "
-        "first, then `charts`."
+        "CH-7 was not drawn: no validation result has been saved. Run `validate` first, then "
+        f"`charts`. {_LEFT_ALONE}"
+    ),
+    SavedState.OTHER_DATABASE: (
+        "CH-7 was not drawn: the saved validation result was computed on a different database "
+        "(a result belongs to the database it was computed on), so there is none for this "
+        f"one. Run `validate` first, then `charts`. {_LEFT_ALONE}"
+    ),
+    SavedState.STALE: (
+        "CH-7 was not drawn: the data have changed since the saved validation result was "
+        "computed, or it was saved by an older version of the program. Run `validate` again, "
+        f"then `charts`. {_LEFT_ALONE}"
     ),
 }
 

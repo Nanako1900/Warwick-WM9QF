@@ -4,8 +4,9 @@
 data/processed/*
 !data/processed/cleaned_basket_lines.csv
 !data/processed/rejected_rows.csv
-logs/
-exports/
+# Anchored to the root: evidence/exports/ and other nested directories of these names are kept.
+/logs/
+/exports/
 
 # Python
 .venv/

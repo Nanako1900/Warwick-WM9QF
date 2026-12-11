@@ -216,7 +216,7 @@ def _import_synthetic(path: Path, frame: pd.DataFrame, scale: int) -> DatabaseMa
     database = DatabaseManager(path)
     database.create_schema()
     run_info = ImportRunInfo(
-        source_file=f"synthetic baskets at {scale}x the real basket sizes",
+        source_file=f"synthetic data with {scale} times as many baskets as the real data",
         source_md5=NO_SOURCE_MD5,
         imported_at=datetime.now(UTC),
         raw_rows=len(frame),

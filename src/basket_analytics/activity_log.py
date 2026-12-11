@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from basket_analytics.exceptions import ConfigError, InvalidInputError
+from basket_analytics.exceptions import (
+    ConfigError,
+    InvalidInputError,
+    RecordConflictError,
+    RecordNotFoundError,
+)
 from basket_analytics.paths import relative_paths
 
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
@@ -25,6 +30,10 @@ DEFAULT_MAX_BYTES = 1_000_000
 DEFAULT_BACKUP_COUNT = 3
 MAX_PARAMS_LENGTH = 300
 LOGGER_NAME = "basket_analytics.activity"
+REFUSED_REQUESTS = (InvalidInputError, RecordNotFoundError, RecordConflictError)
+"""Errors that refuse what the user asked for: an invalid value, a record that does not
+exist, or a change that would break a uniqueness rule. The system worked as designed, so they
+are logged as warnings; every other failure is an error."""
 _TRUNCATION_MARK = "..."
 _NO_PARAMS = "-"
 _LOG_ENCODING = "utf-8"
@@ -46,7 +55,8 @@ class ActivityRecord:
 
     Attributes:
         timestamp: Local time the record was written, as in the file.
-        level: ``INFO`` for a success, ``ERROR`` for a failure.
+        level: ``INFO`` for a success, ``WARNING`` for a refused request
+            (:data:`REFUSED_REQUESTS`), ``ERROR`` for any other failure.
         operation: Name of the operation.
         params: The parameter summary, ``-`` if there were none.
         result: ``success`` or ``failure``.
@@ -124,13 +134,19 @@ class ActivityLogger:
     ) -> None:
         """Record an operation that failed, including the exception's traceback.
 
+        A refused request (:data:`REFUSED_REQUESTS`) is recorded as a warning, any other
+        failure as an error; both say ``result=failure``. The command line and the dashboard
+        both record through here, so they use the same levels.
+
         Args:
             operation: Short name of the operation.
             error: The exception that ended it.
             params: The inputs that matter for reproducing the operation.
         """
         reason = f"{type(error).__name__}: {error}"
-        self._logger.error(_format_record(operation, params, "failure", reason), exc_info=error)
+        level = logging.WARNING if isinstance(error, REFUSED_REQUESTS) else logging.ERROR
+        record = _format_record(operation, params, "failure", reason)
+        self._logger.log(level, record, exc_info=error)
 
     def close(self) -> None:
         """Flush and close the log file."""

@@ -45,22 +45,23 @@ class Subcommand:
 
 SUBCOMMANDS = (
     Subcommand(INGEST, "load, clean and store the dataset; print the report", run_ingest),
-    Subcommand(
-        CHARTS,
-        "save charts CH-1 to CH-7 as PNG files under <evidence_dir>/charts/",
-        run_charts,
-    ),
+    Subcommand(SUMMARY, "print the overview figures and the item and member rankings", run_summary),
     Subcommand(
         QUERIES,
         "run the named queries and three query plans; save them under <evidence_dir>/sql/",
         run_queries,
     ),
-    Subcommand(SUMMARY, "print the overview figures and the item and member rankings", run_summary),
     Subcommand(
         VALIDATE,
         "test the associations against shuffled data; save the result under "
-        "<evidence_dir>/algorithms/",
+        "<evidence_dir>/algorithms/ (run it before charts)",
         run_validate,
+    ),
+    Subcommand(
+        CHARTS,
+        "save charts CH-1 to CH-7 as PNG files under <evidence_dir>/charts/; CH-7 needs a "
+        "validate result for this database",
+        run_charts,
     ),
     Subcommand(
         BENCHMARK,

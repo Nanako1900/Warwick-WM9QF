@@ -117,10 +117,12 @@ def _database_contents(config: AppConfig) -> None:
         show_table(frames.table_counts_frame(counts))
     st.subheader("Recent imports")
     if runs is not None:
-        show_table(frames.import_runs_frame(runs))
+        show_table(frames.import_sources_frame(runs))
+        show_table(frames.import_counts_frame(runs))
         st.caption(
-            "Each import records the source file, its MD5 checksum, when it ran and how "
-            "many rows it read, rejected, merged and stored (times in UTC)."
+            "Each import records the source file, its MD5 checksum, when it ran (in UTC) and "
+            "how many rows it read, rejected, merged and stored; both tables list the same "
+            "imports, newest first."
         )
 
 

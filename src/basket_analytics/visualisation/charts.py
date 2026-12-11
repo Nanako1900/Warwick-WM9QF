@@ -256,7 +256,9 @@ class VisualisationService:
 
         Args:
             directory: Target directory; created if missing.
-            validation: The null-model result for CH-7; without one, CH-7 says how to get it.
+            validation: The null-model result for CH-7. Without one CH-7 is not drawn, and a
+                CH-7 file already in ``directory`` is left as it is rather than replaced by
+                a chart that only says a result is missing.
 
         Returns:
             Each chart identifier (``"CH-1"`` to ``"CH-7"``) mapped to the file written.
@@ -271,8 +273,9 @@ class VisualisationService:
             "CH-4": self.top_members,
             "CH-5": self.cooccurrence_network,
             "CH-6": self.weekday_baskets,
-            "CH-7": lambda: self.observed_vs_shuffled(validation),
         }
+        if validation is not None:
+            builders["CH-7"] = lambda: draw_observed_vs_shuffled(validation)
         return {
             chart: save_figure(build(), directory / CHART_FILES[chart])
             for chart, build in builders.items()
