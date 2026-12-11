@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from basket_analytics.config import CONFIG_ENV_VAR, AppConfig, ValidationSettings, locate_config
+from basket_analytics.config import (
+    CONFIG_ENV_VAR,
+    AppConfig,
+    BenchmarkSettings,
+    ValidationSettings,
+    locate_config,
+)
 from basket_analytics.exceptions import ConfigError
 
 VALID_CONFIG = """\
@@ -92,6 +98,73 @@ def test_project_config_matches_design(project_root: Path):
     assert config.ui.sql_row_limit == 1000
     assert config.ui.sql_timeout_secs == 2
     assert config.validation == ValidationSettings(shuffles=1000, seed=20261209, pair_threshold=30)
+    assert config.benchmark == BenchmarkSettings()
+
+
+BENCHMARK_KEYS = {
+    "scales": "[1, 3]",
+    "candidate_counts": "[50, 500]",
+    "top_k": "5",
+    "repeats": "2",
+    "seed": "7",
+}
+
+
+def benchmark_section(**values: str | None) -> str:
+    """A ``[benchmark]`` table; a key given as ``None`` is left out."""
+    settings = {**BENCHMARK_KEYS, **values}
+    lines = [f"{key} = {value}" for key, value in settings.items() if value is not None]
+    return "\n[benchmark]\n" + "\n".join(lines) + "\n"
+
+
+def test_benchmark_section_may_be_left_out_and_defaults_follow_the_design(tmp_path: Path):
+    assert AppConfig.from_file(write_config(tmp_path)).benchmark == BenchmarkSettings()
+    # docs/04 §5: 1x to 8x the real data; 10^2 to 10^6 candidates with k = 10.
+    assert BenchmarkSettings() == BenchmarkSettings(
+        scales=(1, 2, 4, 8),
+        candidate_counts=(100, 1_000, 10_000, 100_000, 1_000_000),
+        top_k=10,
+        repeats=3,
+        seed=20261209,
+    )
+
+
+def test_benchmark_section_is_read(tmp_path: Path):
+    config = AppConfig.from_file(write_config(tmp_path, VALID_CONFIG + benchmark_section()))
+
+    assert config.benchmark == BenchmarkSettings(
+        scales=(1, 3), candidate_counts=(50, 500), top_k=5, repeats=2, seed=7
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("scales", "[]"),
+        ("scales", "[1, 0]"),
+        ("scales", '[1, "2"]'),
+        ("scales", "[true]"),
+        ("scales", "2"),
+        ("candidate_counts", "[-1]"),
+        ("candidate_counts", "[1.5]"),
+        ("top_k", "0"),
+        ("repeats", "0"),
+        ("seed", "-1"),
+    ],
+)
+def test_benchmark_settings_must_be_whole_numbers_in_range(tmp_path: Path, key: str, value: str):
+    text = VALID_CONFIG + benchmark_section(**{key: value})
+
+    with pytest.raises(ConfigError, match=f"'benchmark.{key}'"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize("key", list(BENCHMARK_KEYS))
+def test_a_benchmark_section_needs_every_key(tmp_path: Path, key: str):
+    text = VALID_CONFIG + benchmark_section(**{key: None})
+
+    with pytest.raises(ConfigError, match=f"Missing required key 'benchmark.{key}'"):
+        AppConfig.from_file(write_config(tmp_path, text))
 
 
 def test_validation_section_may_be_left_out(tmp_path: Path):

@@ -8,15 +8,18 @@ jam-milk 2, bread-eggs 1, eggs-jam 1; weighted degrees milk 8, eggs 5, bread 4, 
 
 import random
 import tracemalloc
+from collections import Counter
 from dataclasses import fields
 
 import pytest
 
 from basket_analytics.algorithms.benchmark import (
     GraphBuildTiming,
+    PairRankingTiming,
     TopKTiming,
     synthetic_baskets,
     time_graph_build,
+    time_pair_ranking,
     time_top_k,
 )
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
@@ -304,11 +307,69 @@ def test_graph_build_timing_rows():
         lambda: time_top_k((10,), k=-1, repeats=1),
         lambda: time_top_k((0,), k=1, repeats=1),
         lambda: time_top_k((10,), k=1, repeats=0),
+        lambda: time_pair_ranking([["a", "b"]], k=-1, repeats=1),
+        lambda: time_pair_ranking([["a", "b"]], k=1, repeats=0),
+        lambda: time_graph_build({1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1,)),
+        lambda: time_graph_build({1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1, 0)),
+        lambda: time_graph_build({1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1, -2)),
+        lambda: time_graph_build(
+            {1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1, float("inf"))
+        ),
+        lambda: time_graph_build(
+            {1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1, float("nan"))
+        ),
     ],
 )
 def test_benchmark_rejects_impossible_settings(call):
     with pytest.raises(InvalidInputError):
         call()
+
+
+ITEMS = ["heavy", "light a", "light b", "light c", "light d"]
+WEIGHTS = (50, 1, 1, 1, 1)
+
+
+def test_weighted_synthetic_baskets_keep_the_sizes_and_draw_distinct_items():
+    sizes = {1: 40, 3: 20, 5: 2}
+
+    baskets = synthetic_baskets(sizes, ITEMS, 2, random.Random(3), weights=WEIGHTS)  # noqa: S311
+
+    assert sorted(len(basket) for basket in baskets) == [1] * 80 + [3] * 40 + [5] * 4
+    assert all(len(set(basket)) == len(basket) for basket in baskets)
+    assert {item for basket in baskets for item in basket} <= set(ITEMS)
+
+
+def test_a_heavily_weighted_item_is_drawn_far_more_often_than_a_light_one():
+    baskets = synthetic_baskets({1: 540}, ITEMS, 1, random.Random(7), weights=WEIGHTS)  # noqa: S311
+
+    counts = Counter(item for basket in baskets for item in basket)
+    # Expected 500 against 10 for each light item (50 / 54 and 1 / 54 of 540 draws).
+    assert counts["heavy"] > 10 * max(counts[item] for item in ITEMS[1:])
+
+
+def test_weighted_synthetic_baskets_are_repeatable_with_the_same_seed():
+    def draw(seed: int) -> list[list[str]]:
+        return synthetic_baskets({2: 30}, ITEMS, 1, random.Random(seed), weights=WEIGHTS)  # noqa: S311
+
+    assert draw(11) == draw(11)
+    assert draw(11) != draw(12)
+
+
+def test_without_weights_the_items_are_drawn_uniformly_as_before():
+    # The M2 generator: random.sample for each basket, sizes in increasing order.
+    expected_rng = random.Random(5)  # noqa: S311
+    expected = [expected_rng.sample(ITEMS, size) for size in (1, 1, 3)]
+
+    assert synthetic_baskets({1: 2, 3: 1}, ITEMS, 1, random.Random(5)) == expected  # noqa: S311
+
+
+def test_graph_build_timing_uses_the_weights_without_changing_the_sizes():
+    plain = time_graph_build({1: 2, 3: 1}, ITEMS, scales=(1, 2), repeats=1)
+    weighted = time_graph_build({1: 2, 3: 1}, ITEMS, scales=(1, 2), repeats=1, weights=WEIGHTS)
+
+    assert [(row.baskets, row.weight_updates) for row in weighted] == [
+        (row.baskets, row.weight_updates) for row in plain
+    ]
 
 
 def test_top_k_timing_rows():
@@ -335,3 +396,20 @@ def test_top_k_timing_leaves_an_existing_memory_trace_running():
         assert tracemalloc.is_tracing()
     finally:
         tracemalloc.stop()
+
+
+def test_pair_ranking_timing_builds_the_graph_and_keeps_the_heaviest_pairs():
+    baskets = [["milk", "bread"], ["milk", "bread", "eggs"], ["milk", "eggs"], ["jam"]]
+
+    timing = time_pair_ranking(baskets, k=2, repeats=1)
+
+    assert [field.name for field in fields(PairRankingTiming)] == [
+        "baskets",
+        "edges",
+        "top",
+        "seconds",
+    ]
+    # Pairs: bread-milk 2, eggs-milk 2, bread-eggs 1; the tie at 2 is broken by name.
+    assert (timing.baskets, timing.edges) == (4, 3)
+    assert timing.top == (Edge("bread", "milk", 2), Edge("eggs", "milk", 2))
+    assert timing.seconds >= 0
