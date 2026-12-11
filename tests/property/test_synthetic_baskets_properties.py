@@ -1,4 +1,4 @@
-"""Property-based tests for the weighted synthetic baskets of the benchmark (T-BENCH-01).
+"""Property-based tests for the weighted synthetic baskets of the benchmark.
 
 For any item weights, size distribution, scale and seed, weighted drawing must keep every
 basket size, never repeat an item inside a basket, use only the given items, and give the same

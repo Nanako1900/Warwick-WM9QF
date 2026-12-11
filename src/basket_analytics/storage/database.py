@@ -1,4 +1,4 @@
-"""SQLite connection management (docs/02 §5.2, docs/03 §4).
+"""SQLite connection management.
 
 The manager never holds a long-lived connection: every operation opens a new one and closes
 it afterwards, because Streamlit may rerun scripts on different threads and an ``sqlite3``
@@ -14,9 +14,9 @@ connection is opened with the URI option ``mode=rw``, so reading or writing befo
 has been imported reports that clearly instead of leaving an empty file behind.
 
 :meth:`DatabaseManager.open_restricted` provides the connection for SQL the user types on the
-SQL page (docs/01 §3, docs/02 §1). ``mode=ro`` alone is not enough there: it binds only the
-main database, and a database attached with ``ATTACH`` is writable even if it is the same
-file. The restricted connection therefore has five layers: it is new for every statement and
+SQL page. ``mode=ro`` alone is not enough there: it binds only the main database, and a
+database attached with ``ATTACH`` is writable even if it is the same file. The restricted
+connection therefore has five layers: it is new for every statement and
 read-only; an authorizer allows only what reading needs; no database may be attached; no
 string or BLOB may exceed a size limit; and a progress handler stops statements that run past
 a time limit.
@@ -58,7 +58,7 @@ _READ_ONLY_FILE_MODE = "?mode=ro"
 RESTRICTED_ACTIONS = frozenset(
     {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 )
-"""Authorizer actions the restricted connection allows (docs/01 §3); every other is denied."""
+"""Authorizer actions the restricted connection allows; every other is denied."""
 
 DENIED_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit"})
 """Functions refused although ``SQLITE_FUNCTION`` is allowed, because they reach beyond the data.
@@ -118,7 +118,7 @@ def restricted_authorizer(
     _database: str | None,
     _trigger_or_view: str | None,
 ) -> int:
-    """Decide whether the restricted connection may compile one action (docs/01 §3).
+    """Decide whether the restricted connection may compile one action.
 
     SQLite calls this while it compiles a statement, once for every action the statement
     would perform, including those inside views and inside SQLite's own helper statements
@@ -210,7 +210,7 @@ class DatabaseManager:
     def open_restricted(self, timeout_secs: float) -> Generator[sqlite3.Connection, None, None]:
         """Open a new restricted read-only connection for user-written SQL; close it afterwards.
 
-        The four layers of docs/01 §3 plus a size limit, in the order they are applied:
+        The safeguards, in the order they are applied:
 
         1. The connection is opened with ``mode=ro`` and closed when the block ends; it is never
            cached or shared. ``SqlConsole`` opens one per statement, so no state carries over

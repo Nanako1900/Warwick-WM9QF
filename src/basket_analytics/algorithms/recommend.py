@@ -1,4 +1,4 @@
-"""Algorithms on the co-occurrence graph that select the best k of something (docs/04 §4).
+"""Algorithms on the co-occurrence graph that select the best k of something.
 
 - ALG-1 :func:`recommend`: related items for one item, ranked by a :class:`RankingMetric`.
 - ALG-2 :func:`top_pairs`: the heaviest edges.

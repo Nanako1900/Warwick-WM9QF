@@ -1,12 +1,12 @@
-"""JSON form of a null-model result, for the validation store (docs/04 §7.4).
+"""JSON form of a null-model result, for the validation store.
 
 :func:`result_to_json` turns a
 :class:`~basket_analytics.algorithms.validation_results.ValidationResult` into values that
 :func:`json.dumps` writes as strict JSON: JSON has no infinity, but a z-score or a family-wise
-critical value can be infinite (docs/04 §7.2a), so non-finite numbers become the strings
-``"inf"``, ``"-inf"`` and ``"nan"``. :func:`result_from_json` reads such values back, checking
-the type of every field; :class:`JsonRecord` does the checking and names the file and the field
-in every error.
+critical value can be infinite (a count that never varies over the shuffles has a standard
+deviation of zero), so non-finite numbers become the strings ``"inf"``, ``"-inf"`` and
+``"nan"``. :func:`result_from_json` reads such values back, checking the type of every field;
+:class:`JsonRecord` does the checking and names the file and the field in every error.
 """
 
 import math

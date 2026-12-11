@@ -52,8 +52,8 @@ class RecordConflictError(BasketSystemError):
 class StorageError(BasketSystemError):
     """The database could not be opened, read or written (for example it is locked or corrupt).
 
-    Not in the hierarchy of docs/02 §6: none of the listed types fits an I/O-level database
-    failure, and reporting one as a conflict or a query error would mislead the user.
+    A type of its own because none of the others fits an I/O-level database failure, and
+    reporting one as a conflict or a query error would mislead the user.
     """
 
 

@@ -1,4 +1,4 @@
-"""Turning what the user typed into checked values for the services (docs/02 §6 rule 1, EXT-4).
+"""Turning what the user typed into checked values for the services (EXT-4).
 
 Every page passes its raw widget values through these functions before calling a service.
 Values are checked and normalised by :class:`~basket_analytics.validation.InputValidator`;
@@ -81,7 +81,7 @@ def chosen_item(
 
     Args:
         existing: The item picked from the list of existing items, if any.
-        new_item: Whether the user ticked "new item" (docs/02 §5.1).
+        new_item: Whether the user ticked "new item".
         new_name: The name typed for a new item; used only if ``new_item`` is set.
         validator: Normalises the typed name.
 

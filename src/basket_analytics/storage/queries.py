@@ -1,7 +1,7 @@
-"""The named query library Q01 to Q14 (docs/03 §5).
+"""The named query library Q01 to Q14.
 
-Each query is fixed SQL with named placeholders (``:n``, ``:item`` ...). The rules of
-docs/03 §5 apply throughout: every query with a ``LIMIT`` ends its ``ORDER BY`` with a name or
+Each query is fixed SQL with named placeholders (``:n``, ``:item`` ...). Four rules apply
+throughout: every query with a ``LIMIT`` ends its ``ORDER BY`` with a name or
 number so that ties come out in a fixed order; ``LIMIT :n`` with ``n = -1`` returns every
 row; members and items are counted from the transaction tables, not from ``members`` and
 ``items``; and ratios multiply by ``1.0`` first, because integer division truncates.

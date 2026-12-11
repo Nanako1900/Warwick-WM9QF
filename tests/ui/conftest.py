@@ -1,7 +1,7 @@
-"""Fixtures for the dashboard tests (T-UI-01, T-UI-02): a temporary configuration and AppTest.
+"""Fixtures for the dashboard tests: a temporary configuration and AppTest.
 
 Every test gets its own configuration file in ``tmp_path``, named by ``BASKET_CONFIG`` as the
-dashboard looks it up (docs/02 §5.1), so the database, exports, evidence and log all live in
+dashboard looks it up, so the database, exports, evidence and log all live in
 the test's own directory. The source CSV is ``tiny_clean.csv`` (tests/fixtures/README.md).
 """
 

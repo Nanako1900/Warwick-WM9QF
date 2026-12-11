@@ -1,11 +1,11 @@
-"""Per-pair hypergeometric test with Benjamini-Hochberg selection (docs/04 §7.3).
+"""Per-pair hypergeometric test with Benjamini-Hochberg selection.
 
 This is the textbook test of whether two items share more (or fewer) baskets than chance:
 with N baskets, K holding x and n holding y, the number holding both follows a hypergeometric
 distribution if x and y are independent. The upper tail P(X >= observed) is the one-sided
 Fisher exact test for positive association, the lower tail P(X <= observed) for negative.
 
-docs/04 §7.3 keeps it only as a comparator: on this dataset shuffled data give as many
+The project keeps it only as a comparator: on this dataset shuffled data give as many
 "significant" pairs as the real data, so its assumptions do not hold here and the conclusions
 rest on the permutation null model (:mod:`basket_analytics.algorithms.validation`).
 

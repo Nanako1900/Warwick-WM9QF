@@ -1,4 +1,4 @@
-"""The ingestion pipeline: load, clean, write the cleaning outputs and store (docs/02 §3).
+"""The ingestion pipeline: load, clean, write the cleaning outputs and store.
 
 This is a service: it owns no SQL and no user interface. Its collaborators are passed to the
 constructor, so tests can point it at temporary files and databases.

@@ -1,4 +1,4 @@
-"""Tests for the ranking metrics (T-METRIC-01, FR-5.9) and ALG-1 recommendations (T-ALG-01 to 03).
+"""Tests for the ranking metrics (FR-5.9) and ALG-1 recommendations.
 
 The baskets are the hand-worked example of tests/unit/test_graph.py: N = 7 baskets; milk is in
 6, bread in 4, eggs in 3 and jam in 2; bread-milk 3, eggs-milk 3, jam-milk 2, bread-eggs 1,
@@ -74,7 +74,7 @@ def assert_rows(rows: list[Recommendation], expected: list[tuple[str, int, float
     assert [row.lift for row in rows] == pytest.approx([e[3] for e in expected])
 
 
-# --------------------------------------------------------------------------- T-METRIC-01
+# --------------------------------------------------------------------------- ranking metrics
 
 
 @pytest.mark.parametrize(
@@ -118,7 +118,7 @@ def test_unknown_metric_name_is_rejected(name: str):
         metric_by_name(name)
 
 
-# --------------------------------------------------------------------------- T-ALG-01
+# --------------------------------------------------------------------------- ALG-1
 
 
 def test_recommend_by_count(graph: CooccurrenceGraph):
@@ -172,7 +172,7 @@ def test_min_pair_count_drops_rare_neighbours(graph: CooccurrenceGraph):
     assert ranking(rows) == ["eggs", "bread"]
 
 
-# --------------------------------------------------------------------------- T-ALG-02, T-ALG-03
+# --------------------------------------------------------------------------- no recommendations
 
 
 def test_unknown_item_raises_record_not_found(graph: CooccurrenceGraph):

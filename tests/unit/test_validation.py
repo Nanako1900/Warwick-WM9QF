@@ -1,4 +1,4 @@
-"""Tests for InputValidator and the shared normalisation helpers (EXT-4, T-VAL-01)."""
+"""Tests for InputValidator and the shared normalisation helpers (EXT-4)."""
 
 from datetime import date, datetime
 

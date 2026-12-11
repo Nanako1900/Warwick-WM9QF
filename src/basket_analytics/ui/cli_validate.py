@@ -1,4 +1,4 @@
-"""The ``validate`` subcommand: the permutation null model of docs/04 §7 (FR-4.13, FR-6.11).
+"""The ``validate`` subcommand: the permutation null model (FR-4.13, FR-6.11).
 
 Runs :meth:`AlgorithmService.validate_associations` at basket level with the ``[validation]``
 settings of the configuration (number of shuffles, seed, frequent-pair threshold), saves the
@@ -7,7 +7,7 @@ recomputing it, and prints the global indicators and the strongest frequent pair
 z-score, family-wise adjusted p-value and verdict. With 1,000 shuffles this takes about a
 minute on the full dataset.
 
-Files under ``<evidence_dir>/algorithms/`` (docs/02 §5.3):
+Files under ``<evidence_dir>/algorithms/``:
 
 - ``validation_basket.json``: the saved result (written by the store);
 - ``validation_summary.csv``: each indicator, real against the shuffles;

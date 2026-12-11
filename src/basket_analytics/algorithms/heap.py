@@ -1,11 +1,11 @@
-"""Bounded min-heap and top-k selection (docs/04 §3, FR-5.4).
+"""Bounded min-heap and top-k selection (FR-5.4).
 
 To keep the best k of n candidates, a min-heap of capacity k holds the current top k with the
 *worst* of them at the root. A new candidate replaces the root only if it is better, so each
 candidate costs O(log k) and the extra memory is O(k), against O(n log n) time and O(n) memory
 for sorting everything.
 
-Ranking rule (docs/04 §3.4): a higher score ranks first; equal scores rank by label in
+Ranking rule: a higher score ranks first; equal scores rank by label in
 ascending order, so "apple" beats "cheese". On the min-heap, "worse" therefore means a lower
 score, or the same score and a later label.
 """

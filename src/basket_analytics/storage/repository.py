@@ -1,4 +1,4 @@
-"""The basket repository: every read and write of basket data (docs/03 §6).
+"""The basket repository: every read and write of basket data.
 
 The operations are split by direction to keep each module under 400 lines (NFR-5):
 :class:`~basket_analytics.storage.reader.BasketReader` holds the queries and

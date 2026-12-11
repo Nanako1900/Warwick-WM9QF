@@ -3,7 +3,7 @@
 A shortcut for ``streamlit run src/basket_analytics/ui/streamlit_app.py``: it starts
 Streamlit with the same Python interpreter and passes on the configuration file this command
 was given, so ``basket-analytics --config other.toml dashboard`` opens the dashboard on
-``other.toml`` (docs/02 §5.1). The command returns when Streamlit stops (Ctrl+C).
+``other.toml``. The command returns when Streamlit stops (Ctrl+C).
 """
 
 import subprocess

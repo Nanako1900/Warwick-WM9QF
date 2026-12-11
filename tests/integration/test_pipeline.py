@@ -1,4 +1,4 @@
-"""Tests for IngestionPipeline (FR-2.8, FR-3.2, FR-3.12, T-CLEAN-11)."""
+"""Tests for IngestionPipeline (FR-2.8, FR-3.2, FR-3.12)."""
 
 import hashlib
 from pathlib import Path

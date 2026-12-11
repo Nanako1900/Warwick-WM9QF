@@ -1,11 +1,11 @@
-"""Turning a :class:`BasketFilter` into a SQL ``WHERE`` clause (docs/03 §6, FR-3.9).
+"""Turning a :class:`BasketFilter` into a SQL ``WHERE`` clause (FR-3.9).
 
 Every field that is set contributes one fixed SQL fragment with ``?`` placeholders; values
 supplied by the user only ever appear in the parameter list, never in the SQL text. The
 fragments refer to the columns of the ``v_basket_lines`` view, and the conditions are
 combined with ``AND`` in the order of the fields of :class:`BasketFilter`.
 
-Two choices follow from measured query plans (docs/03 §4 and §6):
+Two choices follow from measured query plans:
 
 - the item-name match finds the matching items first (``item_id IN (SELECT ... LIKE ?)``).
   Matching ``item_name LIKE ?`` on the view directly gives the same rows, but with the fixed

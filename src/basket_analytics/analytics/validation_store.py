@@ -1,9 +1,9 @@
-"""Saved results of the permutation null model (docs/04 §7.4, FR-4.13).
+"""Saved results of the permutation null model (FR-4.13).
 
 The null model takes seconds on the real data, so the ``validate`` command runs it once and
 saves the result here; the dashboard loads it to label recommendations without recomputing
 it. Each file records the data version the result was computed for, so a result for data that
-have changed since is recognised as stale (docs/04 §2.5), as are the seed, the number of
+have changed since is recognised as stale, as are the seed, the number of
 shuffles, the scope and when it was computed.
 
 Format: one UTF-8 JSON file per scope, ``<evidence_dir>/algorithms/validation_<scope>.json``:
@@ -34,7 +34,7 @@ FORMAT_VERSION = 2
 """Version of the file layout. An older file is stale; a newer one is refused, not misread."""
 
 SUBDIRECTORY = "algorithms"
-"""Where in the evidence directory the files go (docs/02 §5.3, ``validate``)."""
+"""Where in the evidence directory the files go (written by ``validate``)."""
 
 FILE_NAME = "validation_{scope}.json"
 TEMPORARY_SUFFIX = ".tmp"

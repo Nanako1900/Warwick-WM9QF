@@ -1,4 +1,4 @@
-"""Tests for turning a BasketFilter into a WHERE clause (docs/03 §6, FR-3.9, FR-4.8, FR-4.9).
+"""Tests for turning a BasketFilter into a WHERE clause (FR-3.9, FR-4.8, FR-4.9).
 
 These check the generated SQL text and parameters; the behaviour of each filter against a
 database is tested through ``find_lines`` in ``test_repository_reads.py``.

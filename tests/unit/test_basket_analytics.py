@@ -1,6 +1,6 @@
-"""Tests for BasketAnalytics (FR-4.1 to FR-4.7, FR-4.10, FR-4.12, FR-4.14; T-AN-01 to T-AN-10).
+"""Tests for BasketAnalytics (FR-4.1 to FR-4.7, FR-4.10, FR-4.12, FR-4.14).
 
-T-STORE-01 (FR-1.5): every test here runs twice, once on the SQLite ``BasketRepository`` and
+FR-1.5: every test here runs twice, once on the SQLite ``BasketRepository`` and
 once on ``InMemoryBasketStore``, which answers the same named queries in plain Python. The
 expected values are worked out by hand in tests/fixtures/README.md.
 """
@@ -71,7 +71,7 @@ def rounded(frame: pd.DataFrame, digits: int = 4) -> list[tuple[Any, ...]]:
     ]
 
 
-# ------------------------------------------------------------------------------- T-STORE-01
+# ------------------------------------------------------------------------------- both stores
 
 
 @pytest.mark.parametrize("store_type", [BasketRepository, InMemoryBasketStore])
@@ -133,7 +133,7 @@ def test_in_memory_store_reports_the_query_it_does_not_implement():
         InMemoryBasketStore([]).run_named("Q11", {"n": 3})
 
 
-# ---------------------------------------------------------------------------- T-AN-01 .. 07
+# ---------------------------------------------------------------------------- statistics
 
 
 def test_an_01_summary(analytics: BasketAnalytics):
@@ -262,7 +262,7 @@ def test_top_triples(analytics: BasketAnalytics):
     assert rows(analytics.top_triples(min_count=2)) == [("bread", "butter", "milk", 2)]
 
 
-# ---------------------------------------------------------------------------- T-AN-08 .. 10
+# ------------------------------------------------- empty store, repeat purchases, AI-ready
 
 
 def test_an_08_every_analysis_on_an_empty_store_returns_an_empty_table(

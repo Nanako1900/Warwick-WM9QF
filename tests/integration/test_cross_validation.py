@@ -1,14 +1,14 @@
-"""Cross-validation of the Python algorithms against SQL on the real dataset (docs/05 §4.4).
+"""Cross-validation of the Python algorithms against SQL on the real dataset.
 
 The graph and the algorithms (``AlgorithmService``) and the named SQL queries
 (``BasketRepository.run_named``) compute the same things by unrelated routes, so agreement on
 the real data is strong evidence that both are right.
 
-- T-X-01 (FR-5.7): every edge of the basket graph equals a row of Q08 with ``n = -1``.
-- T-X-02 (FR-4.11): recommendations equal Q09 for several items, thresholds and all three
+- FR-5.7: every edge of the basket graph equals a row of Q08 with ``n = -1``.
+- FR-4.11: recommendations equal Q09 for several items, thresholds and all three
   metrics: same items in the same order, same counts, confidence and lift within 1e-9.
-- T-TRI-01 (FR-5.10): three-item combinations equal Q13.
-- T-MEM-01 (FR-4.15): the member-level graph equals Q14.
+- FR-5.10: three-item combinations equal Q13.
+- FR-4.15: the member-level graph equals Q14.
 
 Both sides order ties by item name; item identifiers are assigned in name order on import, so
 the SQL pairs (ordered by identifier) are also in name order.

@@ -1,7 +1,7 @@
-"""Statements the SQL console must refuse, each leaving the database unchanged (docs/01 §3).
+"""Statements the SQL console must refuse, each leaving the database unchanged.
 
-T-SQL-02 (writes), T-SQL-03 (``ATTACH`` then ``DELETE``), T-SQL-04 (``VACUUM INTO``,
-``PRAGMA``, temporary tables), more than one statement, an adversarial set of our own, and
+Writes, ``ATTACH`` then ``DELETE``, ``VACUUM INTO``, ``PRAGMA``, temporary tables, more than
+one statement, an adversarial set of our own, and
 values beyond the size limit (``SQLITE_LIMIT_LENGTH``).
 Every refusal is checked three ways by ``assert_refused``: ``QueryError`` is raised, the
 database file is byte-for-byte the same, and no file has appeared next to it.
@@ -27,7 +27,7 @@ def console(loaded_db: DatabaseManager) -> SqlConsole:
     return SqlConsole(loaded_db, row_limit=ROW_LIMIT, timeout_secs=TIMEOUT_SECS)
 
 
-# --------------------------------------------------------------------------- T-SQL-02
+# --------------------------------------------------------------------------- writes
 
 
 @pytest.mark.parametrize(
@@ -49,7 +49,7 @@ def test_sql_02_writes_are_rejected_and_change_nothing(
     assert len(items_table(loaded_db)) == TINY_ITEMS
 
 
-# --------------------------------------------------------------------------- T-SQL-03
+# --------------------------------------------------------------------------- attach then delete
 
 
 def test_sql_03_attach_is_rejected_before_the_delete(
@@ -64,7 +64,7 @@ def test_sql_03_attach_is_rejected_before_the_delete(
     assert items_table(loaded_db) == items_before
 
 
-# --------------------------------------------------------------------------- T-SQL-04
+# --------------------------------------------------------------------------- vacuum, pragma, temp
 
 
 def test_sql_04_vacuum_into_is_rejected_and_writes_no_file(

@@ -1,4 +1,4 @@
-"""The storage interface the service layer depends on (docs/02 §3 and §4, FR-1.5).
+"""The storage interface the service layer depends on (FR-1.5).
 
 :class:`BasketStore` is a :class:`typing.Protocol`. ``BasketRepository`` satisfies it
 without inheriting from it, and so does the in-memory test double under ``tests/``. The
@@ -27,7 +27,7 @@ class BasketStore(Protocol):
         """Return the identifier of the current state of the transaction data.
 
         Anything derived from the data, such as a co-occurrence graph, is stale once this
-        value changes (docs/04 §2.5).
+        value changes.
         """
         ...
 
@@ -44,7 +44,7 @@ class BasketStore(Protocol):
         ...
 
     def run_named(self, query_id: str, params: Mapping[str, SqlValue] | None = None) -> QueryResult:
-        """Run a query of the query library (docs/03 §5) and return its columns and rows.
+        """Run a query of the query library and return its columns and rows.
 
         Implementations must return the columns, rows and row order the SQL version
         defines, including its tie-breaking rules.

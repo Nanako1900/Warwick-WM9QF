@@ -1,4 +1,4 @@
-"""Tests for the exception hierarchy (02 §6) and the frozen domain objects (02 §3)."""
+"""Tests for the exception hierarchy and the frozen domain objects."""
 
 import dataclasses
 from datetime import date

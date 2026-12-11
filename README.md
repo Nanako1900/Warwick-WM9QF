@@ -17,7 +17,8 @@ Warwick). Repository: <https://github.com/Nanako1900/Warwick-WM9QF>
 8. [Quality gates and tests](#quality-gates-and-tests)
 9. [Project structure and architecture](#project-structure-and-architecture)
 10. [Data structures and algorithms](#data-structures-and-algorithms)
-11. [Troubleshooting](#troubleshooting)
+11. [Requirements traceability](#requirements-traceability)
+12. [Troubleshooting](#troubleshooting)
 
 ## Overview
 
@@ -28,6 +29,8 @@ exports, two AI-ready tables for machine learning, and an item co-occurrence gra
 "customers who bought this also bought". A permutation null model tests whether those
 associations are more than chance. Everything is available in a Streamlit dashboard, and a
 command-line interface reproduces the results and evidence files without the dashboard.
+[Requirements traceability](#requirements-traceability) maps every requirement to its code, its
+tests and the evidence that shows it.
 
 **Dataset.** `Supermarket_dataset_PAI.csv` has 38,765 rows and three columns: `Member_number`,
 `Date` (day-first, `DD-MM-YYYY`) and `itemDescription`. One basket is one member's purchases on
@@ -332,6 +335,145 @@ serves them from the database at basket or member scope.
 | Family-wise thresholds | `familywise.py` | Westfall-Young max-T critical values and adjusted p-values for the per-pair z-scores, for all pairs and for frequent pairs. |
 | Hypergeometric comparator | `significance.py` | Per-pair hypergeometric test with Benjamini-Hochberg selection. |
 | Timing experiments | `benchmark.py` | Graph construction by scale, heap against sort; used by `benchmark`. |
+
+## Requirements traceability
+
+Every requirement the system was built to, grouped by the seven required features of the
+coursework brief, followed by the non-functional requirements. FR is a functional requirement,
+EXT an extension feature, NFR a non-functional requirement; these identifiers in the source, the
+tests and `docs/bug_log.md` refer to this table. "Implemented in" names modules under
+`src/basket_analytics/`, "Verified by" names test files under `tests/` (`::` and a name, or a
+name pattern ending in `*`, select individual tests), and "Evidence" names files under
+`evidence/` written by the commands above, or the dashboard page that shows the result;
+screenshots of the pages are in `evidence/screenshots/`. Q01 to Q14 are the named queries of
+`storage/queries.py`, CH-1 to CH-7 the charts of `visualisation/charts.py`, and ALG-1 to ALG-5
+the graph algorithms listed in `algorithms/recommend.py`.
+
+### 1. Software design and object-oriented programming
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-1.1 | Separate classes for loading, cleaning, database management, data access, analytics, algorithms, visualisation, export, logging and user interaction | `DataLoader`, `DataCleaner`, `DatabaseManager`, `BasketRepository`, `BasketAnalytics`, `AlgorithmService`, `VisualisationService`, `ReportExporter`, `ActivityLogger`, `CommandLineInterface` and the dashboard pages | One test module per class, e.g. `unit/test_loader.py`, `unit/test_cleaner.py`, `unit/test_database.py`, `integration/test_algorithm_service.py` | [Project structure](#project-structure-and-architecture) |
+| FR-1.2 | Dependencies point one way: interface, services, data access, database; `algorithms/` uses only the standard library | Package layout ([Layers](#project-structure-and-architecture)) | `unit/test_architecture.py` | — |
+| FR-1.3 | Encapsulation, abstraction, inheritance and polymorphism, composition | `RankingMetric` and its three subclasses (`algorithms/metrics.py`); `ReportExporter` with `CsvExporter` and `ExcelExporter`; the `BasketSystemError` hierarchy (`exceptions.py`); `BasketRepository` from `BasketReader` and `BasketWriter`; services holding a store | `unit/test_metrics.py::test_new_metric_needs_no_change_to_the_algorithm`, `unit/test_exporters.py::test_report_exporter_is_abstract`, `unit/test_exceptions_and_models.py` | — |
+| FR-1.4 | Type annotations and docstrings on every public method | Whole package | `ruff check .` (rules `ANN`, `D`) and `pyright` | CI runs |
+| FR-1.5 | Services depend on the `BasketStore` protocol, not on SQLite; a second, in-memory store exists | `storage/store.py` `BasketStore`; `tests/support/in_memory_store.py` | `unit/test_basket_analytics.py` and `integration/test_algorithm_service.py`, run on both stores; `test_store_01_*` | — |
+
+### 2. Data loading, cleaning and preparation
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-2.1 | Load the CSV file and check the three required columns | `ingestion/loader.py` `DataLoader`; `MissingColumnsError` | `unit/test_loader.py` (`test_load_03_*`) | `ingest` output; Data page |
+| FR-2.2 | Detect missing values, duplicate rows, inconsistent item names and invalid dates, with a count of each | `ingestion/cleaner.py` `DataCleaner`; `models.py` `CleaningReport` | `unit/test_cleaner.py` (`test_clean_01_*` to `test_clean_07_*`); `integration/test_golden_cleaning.py` | `ingest` cleaning report; Data page |
+| FR-2.3 | Parse `Date` day-first (`%d-%m-%Y`) into ISO dates | `DataCleaner.parse_dates` | `unit/test_cleaner.py::test_clean_04_dates_are_day_first_and_iso_formatted` | Browse page |
+| FR-2.4 | Basket key from member number and date | `DataCleaner.add_basket_keys` | `unit/test_cleaner.py::test_clean_08_basket_key_combines_member_and_iso_date`; `integration/test_golden_cleaning.py` (14,963 baskets) | Browse page |
+| FR-2.5 | One basket per member and day | `storage/schema.sql` (`baskets`, unique per member and day); `BasketWriter.replace_all` | `integration/test_golden_ingest.py::test_table_counts` | `ingest` table counts; Data page |
+| FR-2.6 | Handle duplicate member-day-item rows, and say how: merged into a quantity | `DataCleaner.merge_duplicates` | `unit/test_cleaner.py` (`test_clean_06_*`, `test_clean_07_*`); `integration/test_golden_cleaning.py::test_duplicates_merge_into_quantities` | [Overview](#overview); `ingest` output |
+| FR-2.7 | Rows that cannot be cleaned are quarantined with a reason, never dropped | `DataCleaner` steps 2 to 4; `IngestionPipeline` writes them out | `unit/test_cleaner.py::test_clean_10_accepted_plus_rejected_equals_input`; `integration/test_pipeline.py::test_rejected_csv_keeps_original_values_and_reasons` | `data/processed/rejected_rows.csv` (written by `ingest`) |
+| FR-2.8 | Write the cleaned data set | `pipeline.py` `IngestionPipeline` | `integration/test_pipeline.py::test_clean_11_cleaned_csv_matches_the_database` | `data/processed/cleaned_basket_lines.csv` (written by `ingest`) |
+
+### 3. SQL database, CRUD and retrieval
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-3.1 | Tables `members`, `items`, `baskets` and `basket_items` with primary and foreign keys | `storage/schema.sql`; `DatabaseManager.create_schema` | `unit/test_database.py`; `integration/test_golden_ingest.py::test_integrity_checks` | `storage/schema.sql` |
+| FR-3.2 | Insert the cleaned records | `storage/writer.py` `BasketWriter.replace_all`, called by `IngestionPipeline` | `unit/test_repository.py` (`test_repo_01_*`); `integration/test_golden_ingest.py::test_table_counts` | `ingest` table counts; Data page |
+| FR-3.3 | Retrieve by member, item, date and date range | `storage/reader.py` `BasketReader.find_lines`; `storage/filters.py` | `unit/test_repository_reads.py` (`test_repo_05_*`) | Browse page |
+| FR-3.4 | Update a line's quantity (at least 1) | `BasketWriter.update_quantity` | `unit/test_repository_writes.py` (`test_repo_12_*`); `ui/test_pages_changes.py::test_change_a_quantity` | Manage page |
+| FR-3.5 | Delete one line, or a whole basket with its lines | `BasketWriter.delete_line`, `delete_basket` | `unit/test_repository_writes.py` (`test_repo_13_*`, `test_repo_14_*`); `ui/test_pages_changes.py` (`test_delete_a_*`) | Manage page |
+| FR-3.6 | Add a purchase for an existing or a new member | `BasketWriter.add_line` | `unit/test_repository_writes.py` (`test_repo_10_*`, `test_repo_11_*`); `ui/test_pages_changes.py::test_ui_02_an_added_line_can_be_found_on_browse` | Manage page |
+| FR-3.7 | Summary queries | Q01 to Q07 in `storage/queries.py` `QueryLibrary` | `unit/test_queries.py`; `integration/test_golden_analytics.py` | `evidence/sql/named_queries.md`, `Q01.csv` to `Q07.csv`; SQL page |
+| FR-3.8 | Indexes for retrieval by member, date and item | `storage/schema.sql`: `UNIQUE (member_id, basket_date)`, `idx_baskets_date`, `idx_basket_items_item` | `integration/test_query_plans.py` | `evidence/sql/query_plans.csv`; plans in `named_queries.md` |
+| FR-3.9 | Every value in SQL is a bound parameter | Placeholders throughout `storage/`; `storage/filters.py` `WhereClause` | `unit/test_filters.py`; `unit/test_repository_reads.py::test_repo_08_filter_text_is_plain_text`; `unit/test_architecture.py` (SQL only in `storage/`) | — |
+| FR-3.10 | Writes run in a transaction and roll back on failure | `DatabaseManager.transaction` | `unit/test_database.py::test_db_03_transaction_rolls_back_every_write_on_error`; `unit/test_repository.py::test_repo_03_failed_import_leaves_previous_data_untouched` | — |
+| FR-3.11 | Replace the item of one line; rename an item after showing how many baskets it changes | `BasketWriter.replace_line_item`, `rename_item`; `BasketReader.count_baskets_with_item` | `unit/test_repository_writes.py` (`test_repo_16_*`); `ui/test_pages_changes.py::test_ui_02_rename_shows_the_affected_baskets_and_waits_for_confirmation` | Manage page |
+| FR-3.12 | Record each import's source file, MD5, time and row counts | `import_runs` table; `BasketWriter.replace_all` | `unit/test_repository.py::test_repo_04_import_records_one_run`; `integration/test_golden_ingest.py::test_import_run_is_recorded` | `ingest` output; Data page (recent imports) |
+| FR-3.13 | The database keeps the data version: triggers raise it on every write | `storage/schema.sql` (`meta`, `trg_*` triggers); `BasketReader.data_version` | `unit/test_repository.py` (`test_ver_01_*`) | — |
+| FR-3.14 | Measured SQL performance: lookups with and without indexes at several data sizes, and the self-join | `storage/sql_benchmark.py` `SqlBenchmark`; `analytics/benchmark_service.py` | `unit/test_sql_benchmark.py`; `integration/test_benchmark_service.py` | `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv`; `evidence/algorithms/benchmark_summary.md` |
+
+### 4. Basket statistics, filtering and AI-ready insights
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-4.1 | Overview: units, members, items and baskets | Q01; `analytics/basket_analytics.py` `BasketAnalytics.summary` | `unit/test_basket_analytics.py::test_an_01_summary`; `integration/test_golden_analytics.py::test_overview` | `evidence/sql/Q01.csv`; `summary`; Analytics page |
+| FR-4.2 | Most and least purchased items | Q02, Q03; `top_items`, `bottom_items` | `test_an_02_*`; `integration/test_golden_analytics.py::test_most_purchased_items` | `Q02.csv`, `Q03.csv`; `evidence/charts/ch1_top_items.png` |
+| FR-4.3 | Most active members and purchases per member | Q04, Q12; `top_members`, `member_features` | `test_an_03_*`; `integration/test_golden_analytics.py::test_member_activity` | `Q04.csv`, `Q12.csv`; `ch4_top_members.png` |
+| FR-4.4 | Baskets per day and per month | Q05, Q06; `monthly_baskets`, `daily_baskets` | `test_an_04_*`; `integration/test_golden_analytics.py::test_baskets_per_month` | `Q05.csv`, `Q06.csv`; `ch2_monthly_baskets.png`, `ch6_weekday_baskets.png` |
+| FR-4.5 | Basket sizes | Q07; `basket_sizes` | `test_an_05_*`; `integration/test_golden_analytics.py::test_basket_size_distribution` | `Q07.csv`; `ch3_basket_sizes.png` |
+| FR-4.6 | Common item combinations | Q08; `BasketAnalytics.top_pairs` | `test_an_06_*`; `integration/test_golden_analytics.py::test_q08_every_pair` | `Q08.csv`; `ch5_cooccurrence_network.png` |
+| FR-4.7 | "Customers who bought this also bought", with count, confidence and lift | Q09; `BasketAnalytics.also_bought`; `AlgorithmService.recommend` | `test_an_07_*`; `integration/test_cross_validation.py::test_recommendations_equal_q09` | `Q09.csv`; Relationships page |
+| FR-4.8 | At least three filters: member, item name, date range | `models.py` `BasketFilter`; `storage/filters.py` | `unit/test_filters.py`; `unit/test_repository_reads.py` (`test_repo_05_*`, `test_repo_06_*`) | Browse page |
+| FR-4.9 | Three more filters: year and month, basket size range, item frequency | `BasketFilter`; `storage/filters.py` | `unit/test_repository_reads.py` (`test_repo_07_*`) | Browse page |
+| FR-4.10 | Repeat purchases: a member buying the same item in several baskets | Q10; `repeat_purchasers` | `test_an_09_repeat_purchasers`; `integration/test_golden_analytics.py::test_repeat_purchasers` | `Q10.csv`; Analytics page |
+| FR-4.11 | Analyses in both SQL and Python | Named queries in `storage/queries.py`; graph algorithms in `algorithms/` | `integration/test_cross_validation.py` (graph against Q08, Q09, Q13, Q14) | `evidence/sql/benchmark_pairs.csv` (`agrees`) |
+| FR-4.12 | AI-ready export: one row per member with features, one row per basket with its items | `BasketAnalytics.member_features`, `basket_transactions`; `export/exporters.py` `export_ai_ready` | `test_an_10_*` (`unit/test_basket_analytics.py`, `unit/test_exporters.py`); `ui/test_pages_changes.py::test_ai_ready_export`; `integration/test_golden_charts.py` | Analytics page export (`exports/ai_ready/`) |
+| FR-4.13 | Test whether the associations exceed chance with a permutation null model that keeps basket sizes, and label each recommendation | `algorithms/validation.py` `AssociationValidator`, `algorithms/familywise.py`; `AlgorithmService.validate_associations`; `analytics/validation_store.py` | `unit/test_association_validation.py`, `unit/test_familywise.py`, `unit/test_validation_store.py`; `integration/test_golden_algorithms.py` | `evidence/algorithms/validation_summary.md`, `validation_summary.csv`, `validation_basket.json`, `ch7_observed_vs_shuffled.png`; Relationships page |
+| FR-4.14 | Common three-item combinations | Q13; `BasketAnalytics.top_triples`; `algorithms/recommend.py` `frequent_triples` | `unit/test_basket_analytics.py::test_top_triples`; `integration/test_cross_validation.py::test_three_item_combinations_equal_q13` | `Q13.csv`; Relationships page |
+| FR-4.15 | Member-level "also bought": items one member bought in any of their baskets | Q14; `BasketAnalytics.member_pairs`; `AlgorithmService` at `Scope.MEMBER` | `integration/test_cross_validation.py::test_member_level_graph_equals_q14`; `ui/test_pages_changes.py::test_member_scope_counts_members` | `Q14.csv`; Relationships page (member scope) |
+
+### 5. Data structures and algorithms
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-5.1 | Own weighted, undirected item co-occurrence graph with adjacency lists, no NetworkX | `algorithms/graph.py` `CooccurrenceGraph` | `unit/test_graph.py`; `property/test_graph_properties.py`; `integration/test_golden_algorithms.py::test_matches_networkx` | `evidence/charts/ch5_cooccurrence_network.png`; Relationships page |
+| FR-5.2 | ALG-1: the top k related items of an item, from its neighbours in the graph | `algorithms/recommend.py` `recommend` | `unit/test_metrics.py` (`test_recommend_by_*`) | Relationships page |
+| FR-5.3 | Explain why the structures fit, how data are represented, which algorithms run, what they output, and their Big-O | [Data structures and algorithms](#data-structures-and-algorithms); docstrings in `algorithms/` | — | `evidence/algorithms/benchmark_summary.md` |
+| FR-5.4 | Own bounded min-heap for top-k selection | `algorithms/heap.py` `BoundedMinHeap`, `top_k` | `unit/test_heap.py`; `property/test_heap_properties.py::test_top_k_equals_sort_then_slice` | `evidence/algorithms/benchmark_top_k.csv`, `benchmark_heap_vs_sort.png` |
+| FR-5.5 | ALG-2 most common item pairs; ALG-3 hub items | `algorithms/recommend.py` `top_pairs`, `hub_items` | `unit/test_heap.py::test_top_pairs`, `::test_hub_items`; `integration/test_golden_algorithms.py::test_degrees_and_hub_items` | Relationships page |
+| FR-5.6 | Check the Big-O claims with measurements | `algorithms/benchmark.py`; `analytics/benchmark_service.py` | `unit/test_heap.py::test_graph_build_timing_rows`; `integration/test_benchmark_service.py`; `integration/test_cli_benchmark.py` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_top_k.csv`, `benchmark_graph_vs_sql.png`, `benchmark_heap_vs_sort.png` |
+| FR-5.7 | The graph's edge weights equal the SQL self-join | `CooccurrenceGraph`; Q08 | `integration/test_cross_validation.py::test_graph_edges_equal_q08`; `integration/test_benchmark_service.py::test_the_graph_and_the_self_join_agree_at_every_scale` | `evidence/sql/benchmark_pairs.csv` (`agrees`) |
+| FR-5.8 | ALG-4: breadth-first traversal | `CooccurrenceGraph.breadth_first`; `AlgorithmService.related_within` | `unit/test_graph.py` (`test_breadth_first_*`); `ui/test_relationships_reach.py` | Relationships page ("Within a few steps of") |
+| FR-5.9 | Polymorphic ranking metrics: `RankingMetric` with count, confidence and lift | `algorithms/metrics.py` | `unit/test_metrics.py` | Relationships page (metric choice) |
+| FR-5.10 | ALG-5: triangles of the graph as candidate triples, then counted in the baskets | `algorithms/recommend.py` `triangle_candidates`, `frequent_triples` | `unit/test_heap.py::test_triangle_candidates`; `integration/test_cross_validation.py::test_three_item_combinations_equal_q13` | Relationships page |
+
+### 6. Interface, visualisation and export
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| FR-6.1 | Load or refresh the dataset | `ui/web_pages/data.py`; `ingest` | `ui/test_pages.py::test_ui_02_load_shows_the_report_counts_and_import`, `::test_confirmed_refresh_rebuilds_the_database` | Data page |
+| FR-6.2 | View the cleaned records | `ui/web_pages/browse.py` | `ui/test_pages.py::test_ui_02_browse_shows_every_line_then_the_filtered_ones`, `::test_browse_pages_through_the_lines` | Browse page |
+| FR-6.3 | Run SQL queries | `ui/web_pages/sql.py`; `storage/console.py` `SqlConsole`; `DatabaseManager.open_restricted` | `unit/test_console.py`; `unit/test_console_refusals.py`; `integration/test_console_real.py`; `ui/test_pages.py::test_ui_02_run_a_named_query` | SQL page; `evidence/sql/named_queries.md` |
+| FR-6.4 | Filter basket data | `ui/web_pages/browse.py`; `ui/form_inputs.py` | `ui/test_pages.py::test_ui_02_browse_shows_every_line_then_the_filtered_ones`, `::test_invalid_filters_are_explained_and_not_applied` | Browse page |
+| FR-6.5 | Add, change and delete records | `ui/web_pages/manage.py`; `ui/manage_actions.py` | `ui/test_pages_changes.py`; `ui/test_frames_and_actions.py` | Manage page |
+| FR-6.6 | Generate statistics | `ui/web_pages/analytics.py`; `summary` | `ui/test_pages_changes.py::test_analytics_shows_the_figures_tables_and_charts`; `integration/test_cli.py::test_cli_02_summary_prints_overview_and_rankings` | Analytics page |
+| FR-6.7 | Run the selected algorithm | `ui/web_pages/relationships.py` | `ui/test_pages_changes.py::test_running_the_validation_saves_it_and_annotates_every_row`; `ui/test_relationships_reach.py` | Relationships page |
+| FR-6.8 | Export results | Browse page (filtered lines), Analytics page (statistics and AI-ready tables) | `ui/test_pages.py::test_export_filtered_csv_writes_a_file_and_offers_it`; `ui/test_pages_changes.py::test_statistics_export_writes_csv_files_and_one_workbook`, `::test_ai_ready_export` | Browse and Analytics pages (`exports/`) |
+| FR-6.9 | View visualisations | Analytics page (CH-1 to CH-4, CH-6); Relationships page (CH-5, CH-7) | `ui/test_pages_changes.py::test_analytics_shows_the_figures_tables_and_charts`, `::test_member_scope_counts_members` | Analytics and Relationships pages |
+| FR-6.10 | At least three charts | `visualisation/charts.py` `VisualisationService`: CH-1 to CH-7 | `unit/test_charts.py`; `integration/test_golden_charts.py` | `evidence/charts/ch1_top_items.png` to `ch7_observed_vs_shuffled.png` |
+| FR-6.11 | Subcommands `ingest`, `summary`, `queries`, `charts`, `validate` and `benchmark` | `ui/cli.py` `CommandLineInterface`; `ui/cli_*.py` | `integration/test_cli.py`; `integration/test_cli_charts_validate.py`; `integration/test_cli_benchmark.py` | Every file under `evidence/sql/`, `evidence/charts/`, `evidence/algorithms/` |
+
+### 7. Extension features
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| EXT-1 | Export filtered data to CSV | `export/exporters.py` `CsvExporter`; Browse page | `unit/test_exporters.py` (`test_exp_01_*`, `test_csv_*`); `ui/test_pages.py::test_export_filtered_csv_writes_a_file_and_offers_it` | Browse page (`exports/filtered_basket_lines.csv`) |
+| EXT-2 | Export reports to Excel | `ExcelExporter`; Analytics page | `unit/test_exporters.py` (`test_exp_02_*`, `test_excel_*`); `ui/test_pages_changes.py::test_statistics_export_writes_csv_files_and_one_workbook` | Analytics page (`exports/basket_statistics.xlsx`) |
+| EXT-3 | Log user activity | `activity_log.py` `ActivityLogger`; `ui/cli_common.py`; `ui/web_feedback.py` | `unit/test_activity_log.py`; `*_recorded_in_the_activity_log` in `integration/test_cli*.py` | Activity log page; `logs/activity.log` |
+| EXT-4 | Handle invalid input with a readable message | `validation.py` `InputValidator`; `ui/form_inputs.py`; `exceptions.py` | `unit/test_validation.py`; `ui/test_form_inputs_and_wording.py`; `ui/test_pages_changes.py::test_ui_02_an_invalid_date_is_explained_and_nothing_is_added` | Messages on every page |
+| EXT-5 | Add, update and delete basket records | As FR-3.4 to FR-3.6 | As FR-3.4 to FR-3.6 | Manage page |
+| EXT-6 | Configuration file | `config.toml`; `config.py` `AppConfig` (read with `tomllib`) | `unit/test_config.py` | [Configuration](#configuration) |
+| EXT-7 | Unit tests | `tests/` (pytest, Hypothesis) | CI on Python 3.11, 3.12 and 3.13 | [Quality gates and tests](#quality-gates-and-tests) |
+| EXT-8 | README | `README.md` | — | This file |
+
+### Non-functional requirements
+
+| Id | Requirement | Implemented in | Verified by | Evidence |
+|---|---|---|---|---|
+| NFR-1 | Usability: at most three commands from a fresh clone to the dashboard; errors say what is wrong and what to do | [Quick start](#quick-start); `ui/cli_dashboard.py`; messages in `ui/cli_common.py` and `ui/wording.py` | `integration/test_cli.py::test_reading_before_any_import_says_no_data_yet`; `ui/test_pages.py::test_ui_01_pages_say_no_data_yet_and_point_to_the_data_page` | [Troubleshooting](#troubleshooting) |
+| NFR-2 | Efficiency: load, clean and store within 10 seconds; build the graph within 1 second | `pipeline.py`; `algorithms/graph.py` | Graph construction timed by `benchmark` | `evidence/algorithms/benchmark_graph_build.csv` |
+| NFR-3 | Reliability: no user input makes the program crash | `ui/web_feedback.py` (`guarded`, `perform`); `ui/cli_common.py` (one `Error:` line, exit status 1) | `integration/test_cli.py::test_domain_error_gives_one_line_and_failure_code`, `::test_cli_03_bad_usage_prints_usage_and_fails`; `ui/test_pages.py::test_ui_02_a_refused_statement_shows_why_and_changes_nothing` | Messages on every page |
+| NFR-4 | Reliability: importing the same file again gives the same tables; ties are broken by a fixed rule | `BasketWriter.replace_all`; ties by name in `algorithms/heap.py` and in the named queries | `unit/test_repository.py::test_repo_02_importing_twice_gives_the_same_tables`; `integration/test_golden_ingest.py::test_second_import_changes_only_the_run_log`; `unit/test_heap.py::test_ties_prefer_the_alphabetically_earlier_name` | — |
+| NFR-5 | Maintainability: functions of at most 50 lines, files of at most 400 lines, nesting of at most 4 levels | Whole package (largest module 373 lines) | `ruff check .` (`PLR0915`: at most 50 statements per function; `C901`: complexity at most 10) | — |
+| NFR-6 | Maintainability: at least 85% line coverage outside `ui/` | `pyproject.toml` (`fail_under = 85`, `ui/` omitted) | `pytest --cov=basket_analytics` (100% at present) | CI runs |
+| NFR-7 | Python 3.11 or later on macOS, Windows and Linux; paths through `pathlib` | `pyproject.toml` (`requires-python = ">=3.11"`); ruff rules `PTH` | CI on Ubuntu with Python 3.11, 3.12 and 3.13 | CI runs |
+| NFR-8 | Maintainability: the database or the interface can be replaced without changing analytics or algorithms | `BasketStore` protocol; the layers | `unit/test_architecture.py`; `test_store_01_*` | — |
+| NFR-9 | Traceability of every import (as FR-3.12) | `import_runs` table | As FR-3.12 | Data page (recent imports) |
+| NFR-10 | Cleaning never modifies its input; domain objects are frozen dataclasses | `DataCleaner`; `models.py` | `unit/test_cleaner.py` (`test_clean_09_*`); `unit/test_exceptions_and_models.py::test_domain_objects_are_frozen` | — |
+| NFR-11 | Scalability: measured behaviour at 1, 2, 4 and 8 times the data | `analytics/benchmark_service.py`; `benchmark` | `integration/test_benchmark_service.py::test_every_experiment_runs_at_every_scale` | `evidence/algorithms/benchmark_graph_build.csv`, `benchmark_summary.md`; `evidence/sql/benchmark_lookups.csv`, `benchmark_pairs.csv` |
+| NFR-12 | Readability: consistent naming, no magic numbers, docstrings on public interfaces | Whole package | `ruff check .` (rules `N`, `D`, `PLR2004`) | — |
+| NFR-13 | Type checking: pyright in strict mode without errors | `pyproject.toml` (`strict = ["src"]`) | `pyright` | CI runs |
+| NFR-14 | Continuous integration: ruff, pyright and pytest on Python 3.11, 3.12 and 3.13 on every push | `.github/workflows/ci.yml` | The workflow itself | GitHub Actions runs (badge at the top) |
+| NFR-15 | Property-based tests of the graph and the heap | `tests/property/` (Hypothesis) | `property/test_graph_properties.py`; `property/test_heap_properties.py` | — |
 
 ## Troubleshooting
 

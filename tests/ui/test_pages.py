@@ -1,9 +1,10 @@
-"""Dashboard tests with Streamlit's AppTest (docs/05 T-UI-01, T-UI-02; FR-6.1 to FR-6.9).
+"""Dashboard tests with Streamlit's AppTest (FR-6.1 to FR-6.9).
 
-T-UI-01 opens every page through the entry script, as a user would, on an empty database and
-on ``tiny_clean.csv``. T-UI-02 walks through the main operations: load the data, filter,
-add a line and find it on Browse, run a named query, have a statement refused, enter an
-invalid date, rename an item with its confirmation, and the other confirmations and exports.
+The ``test_ui_01`` tests open every page through the entry script, as a user would, on an empty
+database and on ``tiny_clean.csv``. The ``test_ui_02`` tests walk through the main operations:
+load the data, filter, add a line and find it on Browse, run a named query, have a statement
+refused, enter an invalid date, rename an item with its confirmation, and the other
+confirmations and exports.
 Expected values come from tests/fixtures/README.md.
 """
 
@@ -39,7 +40,7 @@ def log_text(config: AppConfig) -> str:
     return config.paths.log_file.read_text(encoding="utf-8")
 
 
-# --------------------------------------------------------------------------- T-UI-01
+# --------------------------------------------------------------------------- every page
 
 
 @pytest.mark.parametrize("page", PAGE_SCRIPTS)

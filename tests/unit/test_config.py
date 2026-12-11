@@ -1,4 +1,4 @@
-"""Tests for AppConfig (EXT-6, T-CFG-01)."""
+"""Tests for AppConfig (EXT-6)."""
 
 import dataclasses
 from pathlib import Path
@@ -119,7 +119,7 @@ def benchmark_section(**values: str | None) -> str:
 
 def test_benchmark_section_may_be_left_out_and_defaults_follow_the_design(tmp_path: Path):
     assert AppConfig.from_file(write_config(tmp_path)).benchmark == BenchmarkSettings()
-    # docs/04 §5: 1x to 8x the real data; 10^2 to 10^6 candidates with k = 10.
+    # 1x to 8x the real data; 10^2 to 10^6 candidates with k = 10.
     assert BenchmarkSettings() == BenchmarkSettings(
         scales=(1, 2, 4, 8),
         candidate_counts=(100, 1_000, 10_000, 100_000, 1_000_000),

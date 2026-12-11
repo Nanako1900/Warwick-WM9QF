@@ -1,7 +1,8 @@
-"""Property-based tests for BoundedMinHeap and top_k (T-PROP-02, NFR-15).
+"""Property-based tests for BoundedMinHeap and top_k (NFR-15).
 
 Scores come from a narrow range and names from a short alphabet, so ties on the score and
-on both score and name are common: the tie rule of docs/04 §3.4 is exercised on every run.
+on both score and name are common: the tie rule (equal scores rank by name) is exercised on
+every run.
 """
 
 from itertools import pairwise

@@ -1,4 +1,4 @@
-"""Every timing experiment of docs/04 §5 and docs/03 §9 in one run (FR-5.6, FR-3.14, NFR-11).
+"""Every timing experiment of the ``benchmark`` subcommand in one run (FR-5.6, FR-3.14, NFR-11).
 
 :class:`BenchmarkService` reads the real baskets once and keeps four things from them: the
 basket-size distribution, the item names, each item's frequency (the number of baskets holding

@@ -1,4 +1,4 @@
-"""Permutation null model for the observed associations (docs/04 §7, FR-4.13).
+"""Permutation null model for the observed associations (FR-4.13).
 
 Are the associations in the real data more than chance?
 
@@ -14,14 +14,16 @@ distribution of each measure under pure chance.
 
 The result (:class:`~basket_analytics.algorithms.validation_results.ValidationResult`) holds:
 
-- three global indicators (docs/04 §7.2) and five basket-composition measures for the real data
-  and for each shuffle, with the percentile position of the real value among the shuffled ones;
+- three global indicators (frequent pairs, how many of them have a lift above 1, the largest
+  lift) and five basket-composition measures for the real data and for each shuffle, with the
+  percentile position of the real value among the shuffled ones;
 - for every pair that occurs in the real data, a z-score of its basket count against the
   shuffled mean and standard deviation, classified against the nominal ``|z| >= 2`` and against
   family-wise critical values (:mod:`basket_analytics.algorithms.familywise`) for two families:
   all pairs that occur, and pairs sharing at least the threshold number of baskets; with a
   family-wise adjusted p-value per direction in each family;
-- the hypergeometric comparator of §7.3 for the real data and for the first few shuffles.
+- the hypergeometric comparator of :mod:`basket_analytics.algorithms.significance` for the real
+  data and for the first few shuffles.
 
 One shuffle and rebuild costs O(n + sum of m squared) for n raw rows; R shuffles cost R times
 that, plus O(R * E) time and memory for the family-wise thresholds and O(V squared) per
@@ -78,7 +80,7 @@ __all__ = [
 ]
 
 DEFAULT_REPETITIONS = 200
-"""Number of shuffles R (docs/04 §7.1)."""
+"""Number of shuffles R."""
 
 MIN_REPETITIONS = MIN_LEAVE_ONE_OUT_SHUFFLES
 """The family-wise thresholds leave one shuffle out and still need a standard deviation."""
@@ -87,10 +89,10 @@ DEFAULT_SEED = 20261209
 """Seed of the shuffles, so that a run can be repeated exactly."""
 
 DEFAULT_INDICATOR_MIN_COUNT = 30
-"""The global indicators look at pairs sharing at least this many baskets (docs/04 §7.2)."""
+"""The global indicators look at pairs sharing at least this many baskets."""
 
 DEFAULT_COMPARATOR_REPETITIONS = 5
-"""Shuffles on which the hypergeometric comparator is also run (docs/04 §7.3 used 5)."""
+"""Shuffles on which the hypergeometric comparator is also run."""
 
 PERCENT = 100.0
 
@@ -133,7 +135,7 @@ def graph_from_rows(rows: Iterable[RawRow]) -> CooccurrenceGraph:
 
 
 def global_indicators(graph: CooccurrenceGraph, min_pair_count: int) -> GlobalIndicators:
-    """Compute the three indicators of docs/04 §7.2 over edges of at least ``min_pair_count``."""
+    """Compute the three global indicators over edges of at least ``min_pair_count``."""
     total = graph.basket_count
     lifts = [
         _LIFT.score(
@@ -183,7 +185,7 @@ class _ShuffleRun:
 
 
 class AssociationValidator:
-    """Runs the permutation null model of docs/04 §7 on raw rows."""
+    """Runs the permutation null model on raw rows."""
 
     def __init__(
         self,

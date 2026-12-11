@@ -1,7 +1,7 @@
 """Tests for the exporters and the AI-ready tables (EXT-1, EXT-2, FR-4.12).
 
-T-EXP-01 to T-EXP-03 and T-AN-10. The AI-ready figures for ``tiny_clean.csv`` are worked out
-in tests/fixtures/README.md ("Repeat purchases and AI-ready tables").
+The AI-ready figures for ``tiny_clean.csv`` are worked out in tests/fixtures/README.md
+("Repeat purchases and AI-ready tables").
 """
 
 from pathlib import Path
@@ -60,7 +60,7 @@ def read_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path)  # pandas 3 parses floats exactly by default
 
 
-# ------------------------------------------------------------------------------- T-EXP-01
+# ------------------------------------------------------------------------------- CSV
 
 
 def test_exp_01_csv_round_trip_gives_the_same_table(items: pd.DataFrame, tmp_path: Path):
@@ -97,7 +97,7 @@ def test_csv_empty_table_keeps_its_header(tmp_path: Path):
     assert path.read_text(encoding="utf-8").strip() == "item,units"
 
 
-# ------------------------------------------------------------------------------- T-EXP-02
+# ------------------------------------------------------------------------------- Excel
 
 
 def test_exp_02_excel_has_one_named_sheet_per_table(
@@ -151,7 +151,7 @@ def test_excel_sheet_with_a_long_name_round_trips(items: pd.DataFrame, tmp_path:
     assert list(pd.read_excel(target, sheet_name=None)) == [long_name[:EXCEL_SHEET_NAME_LIMIT]]
 
 
-# ------------------------------------------------------------------------------- T-EXP-03
+# ------------------------------------------------------------------------------- failures
 
 
 @pytest.mark.parametrize(
@@ -206,7 +206,7 @@ def test_report_exporter_is_abstract():
     assert issubclass(ExcelExporter, ReportExporter)
 
 
-# ------------------------------------------------------------------------------- T-AN-10
+# ------------------------------------------------------------------------------- AI-ready
 
 
 def test_an_10_ai_ready_tables(analytics: BasketAnalytics):

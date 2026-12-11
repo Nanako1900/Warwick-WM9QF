@@ -1,11 +1,11 @@
-"""Golden test: graph and algorithms on the real dataset (docs/05 §3.3, docs/04 §2.2, §4, §6, §7).
+"""Golden test: graph and algorithms on the real dataset.
 
 The CSV is read with the standard ``csv`` module, independently of pandas and the database:
 item names are normalised (strip, collapse whitespace, lower-case), a basket is one member on
 one date, and an item repeated inside a basket counts once. The expected figures were computed
-during design by three independent routes (docs/05 §3).
+during design by three independent routes.
 
-The permutation null model is random, so for it only the conclusions are asserted (T-STAT-05);
+The permutation null model is random, so for it only the conclusions are asserted;
 the hypergeometric comparator and every observed figure are deterministic and asserted exactly.
 """
 
@@ -99,7 +99,7 @@ def top_rows(graph: CooccurrenceGraph, item: str, metric: CountMetric | LiftMetr
     ]
 
 
-# --------------------------------------------------------------------------- docs/04 §2.2
+# --------------------------------------------------------------------------- graph
 
 
 def test_size_of_the_graph(graph: CooccurrenceGraph, baskets: list[set[str]]):
@@ -161,7 +161,7 @@ def test_matches_networkx(graph: CooccurrenceGraph, baskets: list[set[str]]):
     }
 
 
-# --------------------------------------------------------------------------- ALG-1 (docs/04 §4)
+# --------------------------------------------------------------------------- ALG-1
 
 
 def test_sausage_recommendations(graph: CooccurrenceGraph):
@@ -217,7 +217,8 @@ def test_lift_ranking_favours_rare_items(graph: CooccurrenceGraph):
 
 
 def test_associations_are_weak(graph: CooccurrenceGraph):
-    # docs/04 §6 finding 1 and the rolls/buns example of §4.
+    # Few frequent pairs have a lift above 1: 18 of 204 at 30 baskets, 7 of 90 at 50; rolls/buns
+    # has only two partners above 1, one of them barely.
     for threshold, pairs, above_one in [(30, 204, 18), (50, 90, 7)]:
         lifts = [
             LiftMetric().score(
@@ -273,7 +274,7 @@ def test_member_level_graph(member_rows: list[RawRow]):
     assert top_pairs(graph, 1) == [Edge("other vegetables", "whole milk", 746)]
 
 
-# --------------------------------------------------------------------------- docs/04 §7
+# --------------------------------------------------------------------------- null model
 
 
 @pytest.fixture(scope="module")
@@ -319,10 +320,10 @@ def test_lift_indicators_lie_inside_the_shuffle_distribution(basket_validation: 
 
 
 def test_pair_count_lies_below_the_shuffle_band(basket_validation: ValidationResult):
-    # docs/05 §3.3 expected all three indicators inside the band; measured, the real 204 pairs
-    # lie below it: the real data have fewer heavy pairs than chance, not more. How many
-    # shuffles fall lower depends on the sample (none of 200 in file order; one of 200, at 198,
-    # in canonical order), so only the position below the band is asserted.
+    # Before measuring, all three indicators were expected inside the band; measured, the real
+    # 204 pairs lie below it: the real data have fewer heavy pairs than chance, not more. How
+    # many shuffles fall lower depends on the sample (none of 200 in file order; one of 200, at
+    # 198, in canonical order), so only the position below the band is asserted.
     pairs = next(c for c in basket_validation.comparisons if c.name == "pairs")
 
     assert pairs.observed < pairs.shuffled_mean

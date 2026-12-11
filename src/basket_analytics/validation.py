@@ -49,7 +49,7 @@ def normalise_item_name(name: str) -> str:
     """Return the canonical form of an item name.
 
     Leading and trailing whitespace is removed, internal runs of whitespace become a single
-    space and the result is lower-cased (docs/03 §1 step 5).
+    space and the result is lower-cased (the rule of step 5 of ``DataCleaner.clean``).
     """
     return _WHITESPACE_RUN.sub(" ", name.strip()).lower()
 

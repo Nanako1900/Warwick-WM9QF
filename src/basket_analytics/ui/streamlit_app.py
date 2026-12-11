@@ -1,4 +1,4 @@
-"""Entry point of the Streamlit dashboard (docs/02 §5.1, FR-6.1 to FR-6.9).
+"""Entry point of the Streamlit dashboard (FR-6.1 to FR-6.9).
 
 Start it from the project directory::
 
@@ -8,7 +8,7 @@ To use another configuration file, add ``-- --config path/to/config.toml``; with
 file named by ``BASKET_CONFIG`` is used, and then ``config.toml`` in the working directory.
 
 Each page is one script in ``ui/web_pages/``. The pages only read inputs, check them, call a
-service and show the result (docs/02 §1); the shared helpers are in ``ui/web_services.py``
+service and show the result; the shared helpers are in ``ui/web_services.py``
 and ``ui/web_feedback.py``.
 
 The directory must not be called ``pages``: Streamlit treats a ``pages/`` directory next to

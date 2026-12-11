@@ -40,7 +40,7 @@ def missing_column_csv() -> Path:
 
 @pytest.fixture
 def tmp_db(tmp_path: Path) -> DatabaseManager:
-    """A new database with the schema created, unique to each test (docs/05 §2)."""
+    """A new database with the schema created, unique to each test."""
     database = DatabaseManager(tmp_path / "basket.db")
     database.create_schema()
     return database
@@ -54,14 +54,14 @@ def tiny_cleaned(tiny_clean_csv: Path) -> pd.DataFrame:
 
 @pytest.fixture
 def loaded_db(tmp_db: DatabaseManager, tiny_cleaned: pd.DataFrame) -> DatabaseManager:
-    """A new database holding ``tiny_clean.csv``, unique to each test (docs/05 §2)."""
+    """A new database holding ``tiny_clean.csv``, unique to each test."""
     import_frame(tmp_db, tiny_cleaned)
     return tmp_db
 
 
 @pytest.fixture(scope="session")
 def real_db(tmp_path_factory: pytest.TempPathFactory) -> DatabaseManager:
-    """The real dataset imported once per test session (docs/05 §2). Do not write to it."""
+    """The real dataset imported once per test session. Do not write to it."""
     config = AppConfig.from_file(PROJECT_ROOT / "config.toml")
     workdir = tmp_path_factory.mktemp("real_db")
     database = DatabaseManager(workdir / "basket.db")

@@ -1,4 +1,4 @@
-"""The requests of the Manage page, checked and turned into plans (FR-6.5, docs/02 §5.1).
+"""The requests of the Manage page, checked and turned into plans (FR-6.5).
 
 Each function takes the raw values of one form, checks them with
 :class:`~basket_analytics.validation.InputValidator`, and returns a :class:`Plan`: the

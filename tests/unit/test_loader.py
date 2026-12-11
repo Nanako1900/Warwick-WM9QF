@@ -1,4 +1,4 @@
-"""Tests for DataLoader (FR-2.1, T-LOAD-01 to T-LOAD-06)."""
+"""Tests for DataLoader (FR-2.1)."""
 
 import hashlib
 import re

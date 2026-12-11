@@ -1,8 +1,8 @@
-"""Golden test: loader and cleaner on the real dataset (docs/05 §3.1, part of T-GOLD-01).
+"""Golden test: loader and cleaner on the real dataset.
 
-The expected numbers were computed independently during design (three separate routes,
-docs/05 §3). Only the cleaning figures are checked here; the database figures in the same
-table belong to the ingestion pipeline.
+The expected numbers were computed independently during design, by three separate routes. Only
+the cleaning figures are checked here; the database figures are checked by
+``test_golden_ingest.py``.
 """
 
 from pathlib import Path

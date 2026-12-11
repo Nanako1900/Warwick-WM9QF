@@ -1,4 +1,4 @@
-"""Tests for the family-wise (max-T) thresholds of the per-pair z-scores (docs/04 §7.4).
+"""Tests for the family-wise (max-T) thresholds of the per-pair z-scores.
 
 Hand-worked example: three shuffles in which the pair (a, b) shares 2, 1 and 3 baskets.
 

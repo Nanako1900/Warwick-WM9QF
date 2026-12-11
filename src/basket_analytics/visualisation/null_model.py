@@ -1,11 +1,12 @@
-"""Real data against shuffled data, drawn from a validation result (docs/01 CH-7, docs/04 §7).
+"""Real data against shuffled data, drawn from a validation result (CH-7).
 
 Four panels share one figure, stacked so that each has the full print width:
 
-- three for the global indicators of docs/04 §7.2: the histogram of the indicator over the
-  shuffles, the real value marked, and the real value's percentile with the verdict "within"
-  or "outside the chance range" (the 2.5 to 97.5 percentile band);
-- one for the family-wise check of docs/04 §7.2a on the pairs sharing at least the threshold
+- three for the global indicators (frequent pairs, how many of them have a lift above 1, the
+  largest lift): the histogram of the indicator over the shuffles, the real value marked, and
+  the real value's percentile with the verdict "within" or "outside the chance range" (the 2.5
+  to 97.5 percentile band);
+- one for the family-wise check on the pairs sharing at least the threshold
   number of baskets: the histogram of the largest pair z-score in each shuffle, the
   family-wise critical value (dashed) and the largest z-score in the real data. Its note names
   that pair and gives its family-wise adjusted p-value with the wording of
@@ -14,8 +15,9 @@ Four panels share one figure, stacked so that each has the full print width:
 
 Each panel's note sits in a column to the right of the panel, so it never covers the data.
 
-A z-score or a critical value can be infinite (docs/04 §7.2a) and cannot be placed on an axis;
-such values are left out of the histogram and named in the panel's note instead.
+A z-score or a critical value can be infinite (a count that never varies over the shuffles) and
+cannot be placed on an axis; such values are left out of the histogram and named in the panel's
+note instead.
 """
 
 # matplotlib's bundled type stubs leave ``**kwargs`` unannotated, so pyright's strict mode
@@ -87,7 +89,7 @@ _INDICATOR_TEXT: Mapping[str, tuple[str, str]] = {
     "lift_above_one": ("Lift above 1", "Number of pairs"),
     "max_lift": ("Largest lift", "Lift"),
 }
-"""Panel title and value-axis label of each global indicator (docs/04 §7.2)."""
+"""Panel title and value-axis label of each global indicator."""
 
 
 def draw_observed_vs_shuffled(result: ValidationResult) -> Figure:

@@ -1,4 +1,4 @@
-"""Tests for BasketRepository (FR-3.2, FR-3.10, FR-3.12, FR-3.13, T-REPO-01..04, T-VER-01)."""
+"""Tests for BasketRepository (FR-3.2, FR-3.10, FR-3.12, FR-3.13)."""
 
 import dataclasses
 import sqlite3

@@ -1,4 +1,4 @@
-"""Writing tables to files: CSV, Excel and the AI-ready data set (docs/02 §3, §4).
+"""Writing tables to files: CSV, Excel and the AI-ready data set.
 
 :class:`ReportExporter` is the abstract base the presentation layer works with; it only knows
 ``export(tables, destination)``. :class:`CsvExporter` (EXT-1) and :class:`ExcelExporter`
@@ -6,8 +6,8 @@
 failure is reported as :class:`~basket_analytics.exceptions.ExportError` naming the path, so
 the dashboard can show a readable message instead of crashing (NFR-3).
 
-:func:`export_ai_ready` writes the two AI-ready CSV files of docs/03 §8 (FR-4.12). Both
-tables already come from
+:func:`export_ai_ready` writes the two AI-ready CSV files (FR-4.12). Both tables already
+come from
 :class:`~basket_analytics.analytics.basket_analytics.BasketAnalytics`; nothing here queries
 the data.
 """
@@ -48,7 +48,7 @@ DEFAULT_FILE_STEM = "table"
 MEMBER_FEATURES = "member_features"
 BASKET_TRANSACTIONS = "basket_transactions"
 AI_READY_FILES = (MEMBER_FEATURES + CSV_SUFFIX, BASKET_TRANSACTIONS + CSV_SUFFIX)
-"""File names of the AI-ready data set, in the order they are written (docs/03 §8)."""
+"""File names of the AI-ready data set, in the order they are written."""
 
 
 class ReportExporter(ABC):
@@ -152,7 +152,7 @@ def csv_file_stem(name: str) -> str:
 
 
 def ai_ready_tables(analytics: BasketAnalytics) -> dict[str, pd.DataFrame]:
-    """The two AI-ready tables of docs/03 §8, by name, in :data:`AI_READY_FILES` order.
+    """The two AI-ready tables, by name, in :data:`AI_READY_FILES` order.
 
     ``member_features``: one row per member (Q12). ``basket_transactions``: one row per basket,
     its items joined with ``;`` in alphabetical order.

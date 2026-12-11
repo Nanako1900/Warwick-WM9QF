@@ -1,4 +1,4 @@
-"""Property-based tests for CooccurrenceGraph (T-PROP-01, NFR-15).
+"""Property-based tests for CooccurrenceGraph (NFR-15).
 
 Hypothesis generates random basket sequences over a small alphabet, so repeated items inside a
 basket, single-item baskets and shared pairs all occur often.

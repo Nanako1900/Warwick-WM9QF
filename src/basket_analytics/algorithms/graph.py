@@ -1,4 +1,4 @@
-"""Weighted, undirected item co-occurrence graph (docs/04 §2, FR-5.1, FR-5.8).
+"""Weighted, undirected item co-occurrence graph (FR-5.1, FR-5.8).
 
 Nodes are item names; an edge joins two items that appear together in at least one basket and
 its weight is the number of baskets that contain both. Each basket counts once per item, so an

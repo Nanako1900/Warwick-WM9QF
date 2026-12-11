@@ -1,4 +1,4 @@
-"""Layering rules of docs/02 §1, enforced by scanning the source tree (FR-1.2).
+"""Layering rules, enforced by scanning the source tree (FR-1.2).
 
 - Only ``ui/`` may import ``argparse`` or ``streamlit``.
 - Only ``storage/`` may contain SQL: neither SQL string literals nor ``.sql`` files elsewhere.
@@ -125,7 +125,7 @@ def test_import_scan_sees_forbidden_imports():
 
 
 # --------------------------------------------------------------------------- presentation layer
-# docs/02 §1 and §5.1: only ui/ uses Streamlit; the pages hold no business logic and no SQL.
+# Only ui/ uses Streamlit; the pages hold no business logic and no SQL.
 
 UI_DIR = PACKAGE_DIR / "ui"
 STREAMLIT_SCRIPTS = sorted(

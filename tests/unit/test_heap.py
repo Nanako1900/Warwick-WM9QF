@@ -1,6 +1,6 @@
-"""Tests for BoundedMinHeap and top_k (T-HEAP-01 to 04), the top-k graph algorithms
-ALG-2 top pairs, ALG-3 hub items (T-ALG-05) and ALG-5 three-item combinations (T-TRI-01), and
-the benchmark functions that compare the heap with sorting (T-BENCH-01).
+"""Tests for BoundedMinHeap and top_k, the top-k graph algorithms ALG-2 top pairs, ALG-3 hub
+items and ALG-5 three-item combinations, and the benchmark functions that compare the heap with
+sorting.
 
 The graph is the hand-worked example of tests/unit/test_graph.py: bread-milk 3, eggs-milk 3,
 jam-milk 2, bread-eggs 1, eggs-jam 1; weighted degrees milk 8, eggs 5, bread 4, jam 3.
@@ -52,7 +52,7 @@ def identity(entry: Scored) -> RankKey:
 
 
 def reference_top_k(entries: list[Scored], k: int) -> list[Scored]:
-    """The specification of docs/04 §3.4: higher score first, then the earlier name."""
+    """The ranking rule: higher score first, then the earlier name."""
     return sorted(entries, key=lambda entry: (-entry[0], entry[1]))[:k]
 
 
@@ -72,11 +72,11 @@ def graph() -> CooccurrenceGraph:
     return CooccurrenceGraph.from_baskets(BASKETS)
 
 
-# --------------------------------------------------------------------------- T-HEAP-01 to 04
+# --------------------------------------------------------------------------- the heap
 
 
 def test_ties_prefer_the_alphabetically_earlier_name():
-    # The example of docs/04 §1: heapq.nlargest would wrongly return zucchini, cheese.
+    # heapq.nlargest would wrongly return zucchini, cheese: as tuples, the later name wins a tie.
     entries = [(2.0, "zucchini"), (1.0, "apple"), (1.0, "cheese")]
 
     assert top_k(entries, 2, identity) == [(2.0, "zucchini"), (1.0, "apple")]
@@ -182,7 +182,7 @@ def test_tuple_labels_order_pairs_by_first_then_second_name():
     ]
 
 
-# --------------------------------------------------------------------------- T-ALG-05
+# --------------------------------------------------------------------------- ALG-2 and ALG-3
 
 
 def test_top_pairs(graph: CooccurrenceGraph):
@@ -210,7 +210,7 @@ def test_hub_items(graph: CooccurrenceGraph):
     assert hub_items(CooccurrenceGraph(), 3) == []
 
 
-# --------------------------------------------------------------------------- T-TRI-01
+# --------------------------------------------------------------------------- ALG-5 triples
 
 
 def test_triangle_candidates(graph: CooccurrenceGraph):
@@ -270,7 +270,7 @@ def test_negative_k_is_rejected_by_every_algorithm(graph: CooccurrenceGraph, cal
         call(graph)
 
 
-# --------------------------------------------------------------------------- T-BENCH-01
+# --------------------------------------------------------------------------- benchmark
 
 
 def test_synthetic_baskets_follow_the_size_distribution():
@@ -356,7 +356,7 @@ def test_weighted_synthetic_baskets_are_repeatable_with_the_same_seed():
 
 
 def test_without_weights_the_items_are_drawn_uniformly_as_before():
-    # The M2 generator: random.sample for each basket, sizes in increasing order.
+    # The earlier, unweighted generator: random.sample for each basket, sizes in increasing order.
     expected_rng = random.Random(5)  # noqa: S311
     expected = [expected_rng.sample(ITEMS, size) for size in (1, 1, 3)]
 

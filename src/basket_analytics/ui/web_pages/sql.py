@@ -1,4 +1,4 @@
-"""The SQL page: named queries and the user's own read-only statements (FR-6.3, docs/01 §3).
+"""The SQL page: named queries and the user's own read-only statements (FR-6.3).
 
 Statements run in the restricted :class:`SqlConsole`: a new read-only connection per
 statement, an authorizer that allows only reading, no attached databases, a size and a time

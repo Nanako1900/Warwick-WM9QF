@@ -1,4 +1,4 @@
-"""The ``benchmark`` subcommand: the timing experiments of docs/04 §5 and docs/03 §9.
+"""The ``benchmark`` subcommand: timing experiments on the graph, the heap and the database.
 
 Runs :class:`~basket_analytics.analytics.benchmark_service.BenchmarkService` with the
 ``[benchmark]`` settings of the configuration (FR-5.6, FR-3.14, NFR-11) and prints four tables,
@@ -7,15 +7,15 @@ lookups with and without their indexes, and the SQL self-join Q08 against the in
 With the default settings this took about ten seconds on the full dataset on the
 development machine.
 
-Files under ``<evidence_dir>/algorithms/`` (Appendix E):
+Files under ``<evidence_dir>/algorithms/``:
 
 - ``benchmark_graph_build.csv`` and ``benchmark_top_k.csv``: the two in-memory experiments;
 - ``benchmark_graph_vs_sql.png`` and ``benchmark_heap_vs_sort.png``: their charts;
 - ``benchmark_summary.md``: the assumption behind the synthetic data, every table, and the
   exact SQL of each lookup variant and of Q08 with its query plan at the first scale, ready
-  for Appendices E and C.
+  for the report's appendix.
 
-Files under ``<evidence_dir>/sql/`` (Appendix C):
+Files under ``<evidence_dir>/sql/``:
 
 - ``benchmark_lookups.csv``: each lookup at each scale, with and without its index, the
   speed-up and both query plans;

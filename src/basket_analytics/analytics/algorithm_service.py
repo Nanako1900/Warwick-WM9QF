@@ -1,4 +1,4 @@
-"""The algorithms of docs/04 served from a basket store (docs/02 §3, docs/04 §2.5).
+"""The co-occurrence graph algorithms, served from a basket store.
 
 :class:`AlgorithmService` builds co-occurrence graphs from a
 :class:`~basket_analytics.storage.store.BasketStore` and answers the ALG-1 to ALG-5 questions
@@ -11,9 +11,9 @@ the data. Every call reads the store's current version; if it differs, a NEW sna
 NEW graph is built and swapped in. A graph that is in use is never changed, so a cached
 service shared by several dashboard sessions never exposes a half-built graph. The version
 lives in the database, maintained by triggers, so a write through any repository object is
-seen (T-ALG-04).
+seen (``test_a_write_through_another_repository_is_seen``).
 
-The permutation null model is too slow to run on every request (seconds, docs/04 §7.4), so it
+The permutation null model is too slow to run on every request (seconds), so it
 runs only when :meth:`AlgorithmService.validate_associations` is called. Its result is kept
 with the data version it was computed for, and recommendations carry its per-pair annotation
 only while the data are unchanged.
@@ -60,7 +60,7 @@ class Scope(StrEnum):
 
 @dataclass(frozen=True)
 class AnnotatedRecommendation:
-    """A recommendation together with the null-model result for its pair (docs/04 §7.4).
+    """A recommendation together with the null-model result for its pair.
 
     Attributes:
         recommendation: Item, baskets together, confidence and lift.
@@ -225,7 +225,7 @@ class AlgorithmService:
         scope: Scope = Scope.BASKET,
         min_pair_count: int = DEFAULT_INDICATOR_MIN_COUNT,
     ) -> ValidationResult:
-        """Run the permutation null model of docs/04 §7 on the stored data.
+        """Run the permutation null model on the stored data.
 
         Every stored line is expanded back into ``quantity`` raw rows, keyed by basket or by
         member, so the shuffle preserves the raw row counts of the source data. The result is
@@ -252,7 +252,7 @@ class AlgorithmService:
         """Annotate recommendations with a result computed earlier, e.g. a saved one.
 
         The ``validate`` command saves its result in the validation store; the dashboard
-        loads it and hands it over here instead of recomputing it (docs/04 §7.4). It is then
+        loads it and hands it over here instead of recomputing it. It is then
         treated exactly like a result of :meth:`validate_associations`: used only while the
         data are at ``version``, and replaced by the next result for the same scope.
 

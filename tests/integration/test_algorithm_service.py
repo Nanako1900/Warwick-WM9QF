@@ -1,7 +1,7 @@
-"""Tests for AlgorithmService (FR-5.2, FR-5.5, FR-5.8, FR-5.10, FR-4.13, FR-4.15; T-ALG-01 to
-T-ALG-06 at service level, T-ALG-04 graph freshness, T-STORE-01).
+"""Tests for AlgorithmService (FR-5.2, FR-5.5, FR-5.8, FR-5.10, FR-4.13, FR-4.15),
+including a graph kept fresh after a write through another repository object.
 
-T-STORE-01 (FR-1.5): the service tests run twice, on the SQLite ``BasketRepository`` and on
+FR-1.5: the service tests run twice, on the SQLite ``BasketRepository`` and on
 ``InMemoryBasketStore``. Data: ``tiny_clean.csv`` (tests/fixtures/README.md):
 
     basket 1 (member 1, 2015-01-05): bread, butter, milk (quantity 2)
@@ -58,7 +58,7 @@ def items_of(rows: list[AnnotatedRecommendation]) -> list[str]:
     return [row.recommendation.item for row in rows]
 
 
-# --------------------------------------------------------------------------- T-STORE-01
+# --------------------------------------------------------------------------- both stores
 
 
 def test_recommend_by_count_and_by_lift(service: AlgorithmService):
@@ -172,7 +172,7 @@ def test_recommendations_carry_the_validation_of_their_scope(service: AlgorithmS
     )
 
 
-# --------------------------------------------------------------------------- T-ALG-04
+# --------------------------------------------------------------------------- graph freshness
 
 
 def test_a_write_through_another_repository_is_seen(loaded_db: DatabaseManager):

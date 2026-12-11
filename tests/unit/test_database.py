@@ -1,4 +1,4 @@
-"""Tests for DatabaseManager (FR-3.1, FR-3.10, T-DB-01 to 04, T-DB-06) and open_restricted."""
+"""Tests for DatabaseManager (FR-3.1, FR-3.10) and open_restricted."""
 
 import functools
 import sqlite3

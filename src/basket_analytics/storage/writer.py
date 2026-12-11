@@ -1,8 +1,8 @@
-"""The write side of the basket repository (docs/03 §6).
+"""The write side of the basket repository.
 
 :class:`BasketWriter` holds the bulk import and every create, update and delete operation.
 Each method runs in one transaction, so a failure leaves the database as it was; the data
-version is maintained by triggers in the same transaction (docs/03 §4). Values typed by a user
+version is maintained by triggers in the same transaction. Values typed by a user
 are checked with :class:`~basket_analytics.validation.InputValidator` before any SQL runs.
 """
 
@@ -263,7 +263,7 @@ class BasketWriter:
     def delete_basket(self, basket_id: int) -> None:
         """Delete a basket and, through the foreign-key cascade, all of its lines.
 
-        The member and the items stay: they are master data (docs/03 §6).
+        The member and the items stay: they are master data.
 
         Raises:
             RecordNotFoundError: If there is no basket ``basket_id``.

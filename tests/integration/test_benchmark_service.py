@@ -1,4 +1,4 @@
-"""Tests for BenchmarkService, which runs every experiment of docs/04 §5 and docs/03 §9.
+"""Tests for BenchmarkService, which runs every experiment of the ``benchmark`` subcommand.
 
 The synthetic data copy the real basket-size distribution: ``tiny_clean.csv`` has four
 baskets of 1, 3, 3 and 4 distinct items, so each scale multiplies those four sizes.

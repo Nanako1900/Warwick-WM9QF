@@ -1,7 +1,7 @@
-"""Tests for the read side of BasketRepository (docs/03 §6; FR-3.3, FR-4.8, FR-4.9, FR-3.9).
+"""Tests for the read side of BasketRepository (FR-3.3, FR-4.8, FR-4.9, FR-3.9).
 
-T-REPO-05 to T-REPO-09 plus ``get_basket``, the two basket iterators and reads of a database
-that has not been created yet (the carry-over from M1, docs/06 §2). Expected values are worked
+Filtered retrieval and paging (the ``test_repo_`` cases), ``get_basket``, the two basket
+iterators and reads of a database that has not been created yet. Expected values are worked
 out by hand in tests/fixtures/README.md.
 """
 

@@ -1,4 +1,4 @@
-"""Ranking metrics for related-item recommendations (docs/04 §4, FR-5.9).
+"""Ranking metrics for related-item recommendations (FR-5.9).
 
 Each metric is a subclass of :class:`RankingMetric` with a single method, ``score``. The
 recommendation algorithm only calls ``metric.score(...)``, so a new metric (for example
@@ -30,7 +30,7 @@ class RankingMetric(ABC):
 
 
 class CountMetric(RankingMetric):
-    """Number of baskets that contain both items. Favours popular items (docs/04 §4)."""
+    """Number of baskets that contain both items. Favours popular items."""
 
     def score(
         self,
@@ -61,7 +61,7 @@ class LiftMetric(RankingMetric):
     """Observed co-occurrence over what independence predicts.
 
     ``together * total / (baskets_x * baskets_y)``: 1 means independent, above 1 bought
-    together more often than chance. Unstable for rare items (docs/04 §4).
+    together more often than chance. Unstable for rare items.
     """
 
     def score(self, together: int, baskets_x: int, baskets_y: int, total: int) -> float:

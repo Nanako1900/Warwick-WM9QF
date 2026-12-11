@@ -1,7 +1,7 @@
-"""Golden test: the full ingestion pipeline on the real dataset (docs/05 §3.1, T-GOLD-01).
+"""Golden test: the full ingestion pipeline on the real dataset.
 
 Loads, cleans and imports ``Supermarket_dataset_PAI.csv`` into a temporary database, then
-checks every figure in docs/05 §3.1 against the database itself.
+checks the known cleaning and database figures against the database itself.
 """
 
 import sqlite3

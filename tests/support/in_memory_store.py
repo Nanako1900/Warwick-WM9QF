@@ -1,9 +1,9 @@
 """``InMemoryBasketStore``: a BasketStore built from plain Python collections (FR-1.5).
 
 A test double, deliberately kept out of ``src/``. It answers every named query except Q11
-(priority C, not used by ``BasketAnalytics``) with straightforward Python instead of SQL, so
-the analytics tests can run against two independent implementations (T-STORE-01). It
-implements the ordering and tie-breaking rules of docs/03 §5 itself; it does not share code
+(not used by ``BasketAnalytics``) with straightforward Python instead of SQL, so
+the analytics tests can run against two independent implementations (FR-1.5). It
+implements the ordering and tie-breaking rules of the query library itself; it does not share code
 with the SQL.
 
 Identifiers are assigned the way ``BasketWriter.replace_all`` assigns them (items by name,
@@ -153,7 +153,7 @@ class InMemoryBasketStore:
         Parameters are checked by the production ``NamedQuery.bind``.
 
         Raises:
-            NotImplementedError: For Q11 (priority C), which ``BasketAnalytics`` does not use.
+            NotImplementedError: For Q11, which ``BasketAnalytics`` does not use.
         """
         bound = QueryLibrary().get(query_id).bind(params)
         if query_id not in self._queries:

@@ -1,7 +1,7 @@
-"""Error messages, results and two-step confirmations on the dashboard (docs/02 §5.1, §6).
+"""Error messages, results and two-step confirmations on the dashboard.
 
-Every page reaches the services through two functions here, which form the page boundary of
-docs/02 §6 rule 3: a :class:`BasketSystemError` is caught, recorded in the activity log with
+Every page reaches the services through two functions here, which form the page boundary for
+errors: a :class:`BasketSystemError` is caught, recorded in the activity log with
 its traceback (EXT-3) and shown as one readable line; no traceback reaches the user (NFR-3).
 
 - :func:`guarded` runs a read or a preparation step and shows its error in place.
@@ -12,7 +12,7 @@ its traceback (EXT-3) and shown as one readable line; no traceback reaches the u
 A form cannot show "this affects N baskets, confirm?" before it is submitted, because
 ``st.form`` does not rerun until then. Operations that need a second look are therefore parked
 as a :class:`PendingAction` in the session state and shown by :func:`confirmation` with Confirm
-and Cancel buttons (docs/02 §5.1).
+and Cancel buttons.
 """
 
 from collections.abc import Callable, Mapping

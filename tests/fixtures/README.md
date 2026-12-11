@@ -1,6 +1,6 @@
 # Test fixtures
 
-Small CSV files whose expected cleaning results can be worked out by hand (docs/05 §2).
+Small CSV files whose expected cleaning results can be worked out by hand.
 Line numbers below are file lines; line 1 is the header. Dates in the files use the
 dataset's day-first format `%d-%m-%Y`, so `05-01-2015` is 5 January 2015 and
 `12-01-2015` is 12 January 2015.
@@ -27,7 +27,7 @@ Expected after cleaning:
 | Baskets / members / items | 4 / 3 / 5 | items: bread, butter, eggs, jam, milk |
 | Date range | 2015-01-05 to 2015-07-21 | 3 distinct dates |
 
-Design points required by docs/05 §2, used by later stages:
+Design points used by later stages:
 
 - a pair in more than two baskets: (bread, milk) is together in 3 baskets; (butter, milk) and
   (bread, butter) in 2;
@@ -51,7 +51,8 @@ Design points required by docs/05 §2, used by later stages:
 | 24 | `8,21-07-2015," Whole  Milk "` | becomes `whole milk` (new member 8, new basket) |
 | 25 | `8,21-07-2015,NA` | kept as the string `NA` (not a missing value); becomes `na` |
 
-Lines 21–23 only become duplicates after normalisation (T-CLEAN-07).
+Lines 21–23 only become duplicates after normalisation
+(`test_clean_07_rows_duplicated_only_after_normalisation_are_merged`).
 
 Expected after cleaning:
 
@@ -67,7 +68,7 @@ Expected after cleaning:
 | Baskets / members / items | 5 / 4 / 7 | members 1, 2, 3, 8; items add `whole milk` and `na` |
 | Date range | 2015-01-05 to 2015-07-21 | |
 
-Row counts per cleaning step (docs/03 §1):
+Row counts per cleaning step:
 
 | Step | Before | After |
 |---|---|---|
@@ -84,7 +85,7 @@ Row counts per cleaning step (docs/03 §1):
 Has `Member_number` and `itemDescription` but no `Date` column. Loading or cleaning it must
 raise `MissingColumnsError` naming `Date`.
 
-## Analytics on `tiny_clean.csv` (milestone M2)
+## Analytics on `tiny_clean.csv`
 
 Expected values for the query, repository and analytics tests. Identifiers are assigned on
 import in sorted order: items by name, baskets by date then member.
@@ -164,7 +165,7 @@ the six other pairs among those items by 1. Nine pairs in total.
 | Member features | 3 rows | = Q12 |
 | Basket transactions | 4 rows, by date then member | `1_2015-01-05` bread;butter;milk / `2_2015-01-05` bread;butter;jam;milk / `1_2015-01-12` bread;eggs;milk / `3_2015-07-21` eggs |
 
-### Filters (`find_lines`, docs/03 §6)
+### Filters (`find_lines`)
 
 Lines are ordered by date, member, item: basket 1 (3 lines), basket 2 (4), basket 3 (3),
 basket 4 (1).

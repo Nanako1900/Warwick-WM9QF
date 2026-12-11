@@ -38,7 +38,7 @@ minversion = "9.0"
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 markers = [
-    "golden: runs the pipeline on the real dataset and checks the reference numbers (docs/05 §3)",
+    "golden: runs the pipeline on the real dataset and checks its known figures",
 ]
 filterwarnings = ["error"]
 
@@ -63,7 +63,7 @@ exclude_also = [
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-# Design documents and coursework material are not code; never reformat them.
+# Local notes kept beside the repository but not part of it; never lint or reformat them.
 extend-exclude = ["docs", "Markdown"]
 
 [tool.ruff.lint]

@@ -1,7 +1,7 @@
-"""Circular layout and drawing of the co-occurrence network (docs/01 CH-5).
+"""Circular layout and drawing of the co-occurrence network (CH-5).
 
 The layout is computed here rather than with NetworkX, which the project uses only as a test
-oracle (docs/02 §8). Items are placed in alphabetical order, evenly spaced on the unit circle,
+oracle. Items are placed in alphabetical order, evenly spaced on the unit circle,
 starting at the top and going clockwise, so a reader can find an item by name. Only edges at
 or above a weight threshold are drawn, with line width proportional to weight; the heaviest
 edges are drawn last so that they stay visible where lines cross.

@@ -1,4 +1,4 @@
-"""The one chart style shared by every figure (docs/01 CH-1 to CH-7).
+"""The one chart style shared by every figure (CH-1 to CH-7).
 
 Figures are drawn at the size they are printed in the report, 8 cm wide on an A4 page, so the
 font sizes below are the printed sizes and stay legible on paper. The dashboard scales the

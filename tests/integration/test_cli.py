@@ -1,4 +1,4 @@
-"""Tests for the command-line interface (FR-6.11, NFR-3, T-CLI-01 to T-CLI-03)."""
+"""Tests for the command-line interface (FR-6.11, NFR-3)."""
 
 import csv
 import runpy

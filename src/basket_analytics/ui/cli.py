@@ -1,4 +1,4 @@
-"""Command-line interface (docs/02 §5.3, FR-6.11).
+"""Command-line interface (FR-6.11).
 
 The subcommands reproduce results and generate evidence without opening the dashboard. Each
 one is a handler function in its own ``ui/cli_*.py`` module, registered in

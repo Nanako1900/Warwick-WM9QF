@@ -1,6 +1,6 @@
-"""Golden tests: analytics and named queries on the real dataset (docs/05 §3.2, FR-4.1 to 4.15).
+"""Golden tests: analytics and named queries on the real dataset (FR-4.1 to FR-4.15).
 
-Every figure in docs/05 §3.2, plus the query-based figures of §3.3 (pairs, triples,
+Every known analytics figure of the real data, plus the query-based figures (pairs, triples,
 member-level pairs, sausage recommendations) and the AI-ready table sizes of FR-4.12.
 """
 

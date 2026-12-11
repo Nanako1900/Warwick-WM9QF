@@ -1,4 +1,4 @@
-"""Timing of the database experiments of docs/03 §9 (FR-3.14).
+"""Timing of the database experiments of the ``benchmark`` subcommand (FR-3.14).
 
 :class:`SqlBenchmark` measures, on one database:
 
@@ -25,8 +25,8 @@ work on every table:
 The member and date lookups join ``basket_items`` with ``CROSS JOIN``, which keeps
 ``baskets`` as the outer table in both variants, so only the access to ``baskets`` differs.
 
-Lookups report the median of ``repeats`` runs, as docs/03 §9 asks; Q08 reports the best run,
-the same statistic as the in-memory graph it is compared with. Every run fetches all rows.
+Lookups report the median of ``repeats`` runs; Q08 reports the best run, the same statistic as
+the in-memory graph it is compared with. Every run fetches all rows.
 """
 
 import sqlite3
@@ -177,7 +177,7 @@ class _Lookup:
 
 
 class SqlBenchmark:
-    """Times lookups and the item-pair query on one database (docs/03 §9)."""
+    """Times lookups and the item-pair query on one database."""
 
     def __init__(self, database: DatabaseManager, repeats: int = 3) -> None:
         """Create the benchmark; nothing is read until a measurement runs.

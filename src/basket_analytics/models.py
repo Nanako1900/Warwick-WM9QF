@@ -33,10 +33,10 @@ class Basket:
 
 @dataclass(frozen=True)
 class BasketItems:
-    """One basket reduced to the set of distinct item names it contains (docs/03 §6, §8).
+    """One basket reduced to the set of distinct item names it contains.
 
     Quantities are left out: co-occurrence and the AI-ready transaction list count each item
-    once per basket (docs/03 §2).
+    once per basket.
     """
 
     basket_id: int
@@ -70,8 +70,20 @@ class QueryResult:
 class BasketFilter:
     """Search criteria for basket lines; ``None`` means "do not filter on this field".
 
-    The semantics of each field are defined in docs/03 §6. All criteria are combined with
-    logical AND.
+    All criteria are combined with logical AND, and the result is always basket lines.
+
+    Attributes:
+        member_id: Lines of this member.
+        item_contains: Lines whose item name contains this text; the other lines of the same
+            basket are not returned.
+        date_from: Lines on or after this date.
+        date_to: Lines on or before this date.
+        year: Lines in this year.
+        month: Lines in this month of ``year``; a month needs a year.
+        min_size: Lines of baskets with at least this many distinct items. The size counts the
+            whole basket, whatever the other criteria.
+        max_size: Lines of baskets with at most this many distinct items.
+        min_item_baskets: Lines whose item is in at least this many baskets of all the data.
     """
 
     member_id: int | None = None
@@ -201,7 +213,7 @@ class ImportRun:
 
 @dataclass(frozen=True)
 class DataVersion:
-    """Identifies the state of the transaction data (docs/03 §4).
+    """Identifies the state of the transaction data.
 
     Attributes:
         instance_id: Random identifier written once when the database file is created; it
@@ -216,7 +228,7 @@ class DataVersion:
 
 @dataclass(frozen=True)
 class ConsoleResult(QueryResult):
-    """A result from the SQL console, which returns at most ``row_limit`` rows (docs/01 §3).
+    """A result from the SQL console, which returns at most ``row_limit`` rows.
 
     Attributes:
         truncated: True if the statement produced more than ``row_limit`` rows; only the

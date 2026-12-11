@@ -1,4 +1,4 @@
-"""Dashboard tests of the pages that change or compute things (T-UI-02; FR-6.5 to FR-6.9).
+"""Dashboard tests of the pages that change or compute things (FR-6.5 to FR-6.9).
 
 Manage: add a line and find it on Browse, an invalid date, a new item that needs
 confirmation, quantity, replace, delete line and basket, rename with its confirmation.

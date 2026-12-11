@@ -1,4 +1,4 @@
-"""Tests for ActivityLogger (EXT-3, T-LOG-01)."""
+"""Tests for ActivityLogger (EXT-3)."""
 
 from collections.abc import Iterator
 from pathlib import Path

@@ -1,7 +1,7 @@
-"""T-DB-05: retrieval by member, date and item uses an index on the real data (FR-3.8).
+"""Retrieval by member, date and item uses an index on the real data (FR-3.8).
 
 The plans are taken for the exact statement ``find_lines`` runs, on the real dataset after
-the ``ANALYZE`` that ``replace_all`` performs (docs/03 §4). ``find_lines`` reads the
+the ``ANALYZE`` that ``replace_all`` performs. ``find_lines`` reads the
 ``v_basket_lines`` view, so the plan names the view's aliases (``b``, ``bi``, ``i``) rather
 than the tables. A full scan shows as ``SCAN``, with or without "USING INDEX", so the test
 asserts the access kind per table instead of looking for "USING INDEX".

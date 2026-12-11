@@ -1,6 +1,6 @@
-"""Tests for the write side of BasketRepository (docs/03 §6; FR-3.4 to FR-3.6, FR-3.11).
+"""Tests for the write side of BasketRepository (FR-3.4 to FR-3.6, FR-3.11).
 
-T-REPO-10 to T-REPO-17. Basket and item identifiers in ``tiny_clean.csv`` (README):
+Basket and item identifiers in ``tiny_clean.csv`` (tests/fixtures/README.md):
 basket 1 = ``1_2015-01-05``, 2 = ``2_2015-01-05``, 3 = ``1_2015-01-12``, 4 = ``3_2015-07-21``;
 item 1 = bread, 2 = butter, 3 = eggs, 4 = jam, 5 = milk.
 """

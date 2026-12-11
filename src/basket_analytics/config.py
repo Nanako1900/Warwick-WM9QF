@@ -1,6 +1,6 @@
 """Application configuration read from ``config.toml`` (EXT-6).
 
-The file is located in this order (docs/02 §5.1): an explicit path, then the path in the
+The file is located in this order: an explicit path, then the path in the
 ``BASKET_CONFIG`` environment variable, then ``config.toml`` in the current directory.
 Relative paths inside the file are resolved against the directory that contains it, so a
 temporary configuration can redirect every output into a temporary directory.
@@ -34,7 +34,7 @@ DEFAULT_VALIDATION_SEED = 20261209
 """Seed of the shuffles when the configuration names none."""
 
 DEFAULT_PAIR_THRESHOLD = 30
-"""Shared baskets that make a pair "frequent" for the null model (docs/04 §7.2)."""
+"""Shared baskets that make a pair "frequent" for the null model."""
 
 BENCHMARK_SECTION = "benchmark"
 
@@ -73,7 +73,7 @@ class AnalyticsSettings:
 
 @dataclass(frozen=True)
 class ValidationSettings:
-    """Settings of the permutation null model (docs/04 §7).
+    """Settings of the permutation null model.
 
     Attributes:
         shuffles: Number of shuffles R.
@@ -88,7 +88,7 @@ class ValidationSettings:
 
 @dataclass(frozen=True)
 class BenchmarkSettings:
-    """Settings of the timing experiments of docs/04 §5 and docs/03 §9.
+    """Settings of the timing experiments of the ``benchmark`` subcommand.
 
     The defaults are those of :mod:`basket_analytics.algorithms.benchmark`.
 

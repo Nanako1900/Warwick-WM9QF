@@ -1,4 +1,4 @@
-"""Tests for the ``charts``, ``validate`` and ``dashboard`` subcommands (T-CLI-01, T-CLI-02).
+"""Tests for the ``charts``, ``validate`` and ``dashboard`` subcommands (FR-6.11).
 
 A temporary configuration with five shuffles and a frequent-pair threshold of 2 keeps the null
 model fast on ``tiny_clean.csv``, whose strongest pair is bread and milk (3 baskets).

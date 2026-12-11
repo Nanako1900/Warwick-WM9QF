@@ -1,4 +1,4 @@
-"""Tests for the named query library (docs/03 §5, FR-3.7, T-QRY-01, T-QRY-02).
+"""Tests for the named query library (FR-3.7).
 
 Expected rows are worked out by hand from ``tiny_clean.csv`` in tests/fixtures/README.md.
 """
@@ -17,7 +17,7 @@ from basket_analytics.storage.repository import BasketRepository
 QUERY_IDS = tuple(f"Q{number:02d}" for number in range(1, 15))
 PLACEHOLDER = re.compile(r":([a-z_]+)")
 
-# T-QRY-01: parameters, expected columns and row count of every query on tiny_clean.csv.
+# Parameters, expected columns and row count of every query on tiny_clean.csv.
 QUERY_CASES: dict[str, tuple[dict[str, SqlValue], tuple[str, ...], int]] = {
     "Q01": (
         {},

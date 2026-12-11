@@ -1,4 +1,4 @@
-"""Family-wise thresholds for per-pair z-scores from the permutation maximum (docs/04 §7.4).
+"""Family-wise thresholds for per-pair z-scores from the permutation maximum.
 
 With thousands of pairs, some exceed the nominal ``|z| >= 2`` by chance alone, so that
 threshold cannot decide whether one particular pair is real. The Westfall-Young "max-T" idea
@@ -46,7 +46,7 @@ from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.exceptions import InvalidInputError
 
 NOMINAL_Z = 2.0
-"""``|z|`` at or above this is nominally unusual. Conventional and chosen by hand (§7.4)."""
+"""``|z|`` at or above this is nominally unusual. Conventional and chosen by hand."""
 
 FAMILY_WISE_LEVEL = 0.05
 """Chance that any pair of a family is called beyond chance when there is no association."""

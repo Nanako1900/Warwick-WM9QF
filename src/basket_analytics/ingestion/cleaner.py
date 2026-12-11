@@ -1,4 +1,4 @@
-"""Cleaning the raw basket rows (docs/03 §1, FR-2.2 to FR-2.7).
+"""Cleaning the raw basket rows (FR-2.2 to FR-2.7).
 
 ``DataCleaner.clean`` runs seven steps in a fixed order. Each step is a public method that
 takes a data frame and returns a new one (steps 2 to 4 also return the rows they

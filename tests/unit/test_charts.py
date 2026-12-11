@@ -1,4 +1,4 @@
-"""Tests for VisualisationService and the chart helpers (FR-6.10, CH-1 to CH-7, T-VIS-01).
+"""Tests for VisualisationService and the chart helpers (FR-6.10, CH-1 to CH-7).
 
 Data: ``tiny_clean.csv`` (tests/fixtures/README.md), and an empty database for the "no data"
 case. Every chart must return a matplotlib ``Figure`` with a title and axis labels, save as a
@@ -116,7 +116,7 @@ def values(data: object) -> list[float]:
     return [float(value) for value in np.asarray(data)]
 
 
-# ------------------------------------------------------------------------------- T-VIS-01
+# ------------------------------------------------------------------------------- every chart
 
 
 @pytest.mark.parametrize("chart", list(CHARTS))

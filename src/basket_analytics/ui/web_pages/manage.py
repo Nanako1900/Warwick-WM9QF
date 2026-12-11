@@ -2,7 +2,7 @@
 
 One form per operation. Items are chosen from the existing items; a new item is created only
 if "New item" is ticked and the creation is confirmed, because a typing mistake would
-otherwise stay in the item list for good (docs/02 §5.1). Deleting a line or a basket and
+otherwise stay in the item list for good. Deleting a line or a basket and
 renaming an item ask for a second confirmation that says how much is affected. The checks
 and the repository calls are in :mod:`basket_analytics.ui.manage_actions`.
 """
@@ -183,7 +183,7 @@ def _rename_form(config: AppConfig, item_ids: dict[str, int]) -> None:
 
 
 def _item_inputs(prefix: str, items: Sequence[str]) -> ItemInputs:
-    """An item picker with the explicit "New item" option of docs/02 §5.1."""
+    """An item picker with an explicit "New item" option."""
     existing = st.selectbox(
         "Item", items, index=None, placeholder="Choose an existing item", key=f"{prefix}_item"
     )

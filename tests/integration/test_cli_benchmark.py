@@ -1,4 +1,4 @@
-"""Tests for the ``benchmark`` subcommand (FR-5.6, FR-3.14, T-CLI-01, T-CLI-02).
+"""Tests for the ``benchmark`` subcommand (FR-5.6, FR-3.14).
 
 A ``[benchmark]`` section with two scales, two candidate counts and one run of each experiment
 keeps the subcommand fast on ``tiny_clean.csv`` (four baskets, eleven basket lines). The

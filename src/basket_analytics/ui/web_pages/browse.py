@@ -1,7 +1,7 @@
 """The Browse page: the cleaned basket lines, six filters, paging and CSV export.
 
 Covers FR-6.2 (view cleaned records), FR-6.4 (filter, FR-4.8 and FR-4.9) and FR-6.8 with
-EXT-1 (export the filtered lines). The filter semantics are those of docs/03 §6; the lines
+EXT-1 (export the filtered lines). The filter semantics are those of ``BasketFilter``; the lines
 come one page at a time from :meth:`BasketReader.find_lines`, ``ui.page_size`` lines a page.
 """
 

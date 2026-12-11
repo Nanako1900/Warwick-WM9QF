@@ -1,4 +1,4 @@
-"""Restricted execution of SQL typed by the user on the SQL page (docs/01 §3, FR-6.3).
+"""Restricted execution of SQL typed by the user on the SQL page (FR-6.3).
 
 :class:`SqlConsole` runs one statement at a time on a connection from
 :meth:`DatabaseManager.open_restricted`: new, read-only, with an authorizer that allows only
@@ -72,7 +72,7 @@ def _describe(error: sqlite3.Error, timeout_secs: float) -> str:
 
 
 class SqlConsole:
-    """Runs user-written and named queries under the safeguards of docs/01 §3."""
+    """Runs user-written and named queries on a restricted connection, with a cap on the rows."""
 
     def __init__(self, database: DatabaseManager, *, row_limit: int, timeout_secs: float) -> None:
         """Create a console; no connection is opened until a statement runs.

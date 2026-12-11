@@ -1,4 +1,4 @@
-"""The read side of the basket repository (docs/03 §6).
+"""The read side of the basket repository.
 
 :class:`BasketReader` holds every query that does not change data: filtered retrieval with
 paging, single baskets, the two basket iterators used to build graphs and exports, the named
@@ -84,7 +84,8 @@ def find_lines_query(
 ) -> tuple[str, tuple[SqlValue, ...]]:
     """Return the statement and parameters :meth:`BasketReader.find_lines` executes.
 
-    Public so that the query plan of exactly this statement can be inspected (T-DB-05).
+    Public so that the query plan of exactly this statement can be inspected
+    (``tests/integration/test_query_plans.py``).
 
     Raises:
         InvalidInputError: If ``limit`` is less than 1, ``offset`` is negative, or the
@@ -134,7 +135,7 @@ class BasketReader:
         """Return the basket lines matching ``basket_filter``, one page at a time.
 
         Lines are ordered by date, member and item, so pages never overlap or skip lines.
-        The filter semantics are those of docs/03 §6.
+        The filter semantics are those of :class:`~basket_analytics.models.BasketFilter`.
 
         Args:
             basket_filter: The criteria; an empty filter matches every line.
@@ -248,7 +249,7 @@ class BasketReader:
         """Return every item of the ``items`` table, its name mapped to its identifier.
 
         Items are in name order and include those no basket contains any more: items are
-        master data (docs/03 §6), so the user can still choose them when adding a line, and
+        master data, so the user can still choose them when adding a line, and
         an item has to be chosen by name before it can be renamed (FR-3.11).
 
         Raises:

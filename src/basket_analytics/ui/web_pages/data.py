@@ -2,7 +2,7 @@
 
 Loading rebuilds the database from the configured CSV file through
 :class:`IngestionPipeline`. Once data exist, that overwrites every change made on the Manage
-page, so a refresh asks for confirmation first and says how much is stored (docs/02 §5.1).
+page, so a refresh asks for confirmation first and says how much is stored.
 The full cleaning report comes back from the pipeline, so it is shown right after a load in
 this session; the import records in the database keep its headline figures.
 """

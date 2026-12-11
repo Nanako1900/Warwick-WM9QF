@@ -1,12 +1,11 @@
-"""Basket statistics for the dashboard, the charts and the exports (docs/02 §3).
+"""Basket statistics for the dashboard, the charts and the exports.
 
 Covers FR-4.1 to FR-4.7, FR-4.10, FR-4.14 and FR-4.15 through the named queries of
-docs/03 §5, and the two AI-ready tables of FR-4.12 (docs/03 §8). Each statistic is one named
-query run
-through the :class:`~basket_analytics.storage.store.BasketStore` protocol: this class checks
-the arguments, passes them on and turns the rows into data frames whose columns are the
-query's columns. It never touches SQLite, so the same tests run against the SQLite repository
-and an in-memory store (FR-1.5).
+:mod:`basket_analytics.storage.queries`, and the two AI-ready tables of FR-4.12. Each statistic
+is one named query run through the :class:`~basket_analytics.storage.store.BasketStore`
+protocol: this class checks the arguments, passes them on and turns the rows into data frames
+whose columns are the query's columns. It never touches SQLite, so the same tests run against
+the SQLite repository and an in-memory store (FR-1.5).
 """
 
 from collections.abc import Mapping
@@ -21,10 +20,10 @@ from basket_analytics.storage.queries import UNLIMITED
 from basket_analytics.storage.store import BasketStore
 
 ITEM_SEPARATOR = ";"
-"""Joins the item names of one basket in the transaction list (docs/03 §8)."""
+"""Joins the item names of one basket in the transaction list."""
 
 BASKET_TRANSACTION_COLUMNS = ("basket_key", "member_id", "basket_date", "items")
-"""Columns of the AI-ready ``basket_transactions`` table (docs/03 §8)."""
+"""Columns of the AI-ready ``basket_transactions`` table."""
 
 MIN_COUNT_FLOOR = 1
 """Smallest meaningful minimum number of shared baskets."""
@@ -157,7 +156,7 @@ class BasketAnalytics:
         return self._table(_MEMBER_PAIRS, {"n": _limit(n)})
 
     def basket_transactions(self) -> pd.DataFrame:
-        """Return the AI-ready transaction list: one row per basket (FR-4.12, docs/03 §8).
+        """Return the AI-ready transaction list: one row per basket (FR-4.12).
 
         Columns are :data:`BASKET_TRANSACTION_COLUMNS`; ``items`` joins the basket's item
         names in alphabetical order with :data:`ITEM_SEPARATOR`. Rows are ordered by date,

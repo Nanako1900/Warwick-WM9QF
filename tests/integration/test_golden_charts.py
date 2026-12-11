@@ -1,10 +1,10 @@
 """Golden test: every chart and both AI-ready files from the real dataset (FR-6.10, FR-4.12).
 
-The figures drawn must match docs/05 §3: the top item, the 24 months with their extremes, the
-basket-size distribution, and the 90 co-occurrence edges of at least 50 baskets that CH-5
-draws (docs/01 CH-5). The AI-ready files must have 3,898 and 14,963 rows with each basket's
-items in alphabetical order (docs/03 §8, T-AN-10). The null model runs with few shuffles: here
-it only has to produce a real result for CH-7 and the validation store, not the §7.2 figures.
+The figures drawn must match the known figures of the real data: the top item, the 24 months
+with their extremes, the basket-size distribution, and the 90 co-occurrence edges of at least
+50 baskets that CH-5 draws. The AI-ready files must have 3,898 and 14,963 rows with each
+basket's items in alphabetical order. The null model runs with few shuffles: here it only has
+to produce a real result for CH-7 and the validation store, not the figures of a full run.
 """
 
 from pathlib import Path

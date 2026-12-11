@@ -1,4 +1,4 @@
-"""Result types of the permutation null model (docs/04 §7).
+"""Result types of the permutation null model.
 
 Kept apart from :mod:`basket_analytics.algorithms.validation`, which computes them, so each
 module stays small. Every type is a frozen dataclass.
@@ -18,7 +18,7 @@ from basket_analytics.algorithms.significance import HypergeometricComparison
 from basket_analytics.exceptions import RecordNotFoundError
 
 Z_THRESHOLD = NOMINAL_Z
-"""A pair with ``|z|`` below this is "within chance". Conventional and chosen by hand (§7.4)."""
+"""A pair with ``|z|`` below this is "within chance". Conventional and chosen by hand."""
 
 LOWER_PERCENTILE = 2.5
 """Lower edge of the band of shuffle percentiles counted as "within chance"."""
@@ -29,7 +29,7 @@ UPPER_PERCENTILE = 97.5
 
 @dataclass(frozen=True)
 class GlobalIndicators:
-    """The three global indicators of docs/04 §7.2 for one graph.
+    """The three global indicators of one graph.
 
     Attributes:
         pairs: Pairs sharing at least the threshold number of baskets.
@@ -115,7 +115,7 @@ class IndicatorComparison:
 
 @dataclass(frozen=True)
 class PairDeviation:
-    """How far one pair's basket count lies from its shuffled distribution (docs/04 §7.4).
+    """How far one pair's basket count lies from its shuffled distribution.
 
     Attributes:
         first: The alphabetically earlier item.

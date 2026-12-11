@@ -1,4 +1,4 @@
-"""Unit tests for the dashboard's tables and the Manage page's plans (FR-6.5, docs/04 §4)."""
+"""Unit tests for the dashboard's tables and the Manage page's plans (FR-6.5)."""
 
 from datetime import UTC, date, datetime
 

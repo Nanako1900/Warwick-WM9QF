@@ -1,4 +1,4 @@
-"""Sentences the dashboard shows, built from service results (docs/02 §5.1, docs/04 §4 and §7.4).
+"""Sentences the dashboard shows, built from service results.
 
 Kept apart from the pages so that each wording can be tested without Streamlit. The texts
 describe what customers bought, never sales or revenue, which the data do not contain.
@@ -43,7 +43,7 @@ VERDICT_EXPLANATION = (
     "no more often than chance alone would give, and the row then mainly reflects how popular "
     "they are."
 )
-"""The one-sentence explanation at the top of the Relationships page (docs/02 §5.1)."""
+"""The one-sentence explanation at the top of the Relationships page."""
 
 ADJUSTED_P_NOTE = (
     "Adjusted p: the share of shuffles in which some pair of the same family is at least as "
@@ -52,7 +52,7 @@ ADJUSTED_P_NOTE = (
     f"{BORDERLINE_P_VALUE:g} borderline, otherwise within chance. A lift at or below 1 means "
     "the items are bought together no more often than if they were independent."
 )
-"""How to read the annotation columns, under the recommendation table (docs/04 §7.2a)."""
+"""How to read the annotation columns, under the recommendation table."""
 
 REACH_GUIDANCE = (
     "On the full dataset two steps already reach nearly every item that keeps a link at the "
@@ -60,7 +60,7 @@ REACH_GUIDANCE = (
     "minimum of 30, and 165 of the other 166 items at 1), so the table mainly separates "
     "direct neighbours, at step 1, from items one step further away."
 )
-"""How far the breadth-first traversal reaches on the real data (docs/04 ALG-4)."""
+"""How far the breadth-first traversal reaches on the real data (ALG-4)."""
 
 
 def count_of(count: int, noun: str) -> str:
@@ -95,7 +95,7 @@ def page_caption(page: int, pages: int, page_size: int, total: int) -> str:
 
 
 def empty_recommendations(item: str, min_count: int, scope: Scope) -> str:
-    """Why an item has no recommendations, and what to try instead (docs/04 §4)."""
+    """Why an item has no recommendations, and what to try instead."""
     unit = _UNIT[scope]
     return (
         f"'{item}' does not have enough co-occurrence records at the current threshold: no "
@@ -131,7 +131,7 @@ def empty_reach(item: str, min_weight: int, scope: Scope) -> str:
 
 
 def validation_finding(result: ValidationResult) -> str:
-    """What the strongest frequent pair of a result supports, in one sentence (docs/04 §7.4)."""
+    """What the strongest frequent pair of a result supports, in one sentence."""
     strongest = result.strongest_pair()
     threshold = result.min_pair_count
     if strongest is None or strongest.frequent_adjusted_p is None:
@@ -173,7 +173,7 @@ def stored_validation_details(stored: StoredValidation) -> str:
 
 
 def truncation_notice(result: ConsoleResult) -> str:
-    """Tells the user that only the first rows of a longer result are shown (docs/01 §3)."""
+    """Tells the user that only the first rows of a longer result are shown."""
     return (
         f"Only the first {result.row_limit:,} rows are shown: the query returned more. "
         "Add a WHERE clause or a LIMIT to narrow it down."
@@ -181,7 +181,7 @@ def truncation_notice(result: ConsoleResult) -> str:
 
 
 def refresh_question(source: str, counts: Mapping[str, int]) -> str:
-    """The warning shown before the database is rebuilt from the CSV file (docs/02 §5.1)."""
+    """The warning shown before the database is rebuilt from the CSV file."""
     lines = counts.get("basket_items", 0)
     baskets = counts.get("baskets", 0)
     return (
@@ -192,7 +192,7 @@ def refresh_question(source: str, counts: Mapping[str, int]) -> str:
 
 
 def new_item_question(name: str) -> str:
-    """The warning shown before a line creates an item that does not exist yet (docs/02 §5.1)."""
+    """The warning shown before a line creates an item that does not exist yet."""
     return (
         f"There is no item called '{name}' yet. Confirming creates it as a new item, which "
         "stays in the item list for good: the system cannot delete items, so a typing mistake "

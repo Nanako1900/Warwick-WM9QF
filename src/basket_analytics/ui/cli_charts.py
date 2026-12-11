@@ -1,7 +1,7 @@
 """The ``charts`` subcommand: every chart as a PNG file under ``<evidence_dir>/charts/``.
 
 The figures are the ones the dashboard shows, drawn by :class:`VisualisationService`
-(docs/01 FR-6, FR-6.10, FR-6.11), saved by :meth:`VisualisationService.save_all` under the
+(FR-6.9, FR-6.10, FR-6.11), saved by :meth:`VisualisationService.save_all` under the
 names of :data:`~basket_analytics.visualisation.charts.CHART_FILES`. CH-7 compares the real
 data with the shuffles of the permutation null model: the result ``validate`` saved is used
 if it describes the data as they are now; otherwise CH-7 says how to get one, and the output
@@ -24,7 +24,7 @@ from basket_analytics.visualisation.charts import VisualisationService
 
 CHARTS = "charts"
 CHART_DIR = "charts"
-"""Subdirectory of the evidence directory for the chart files (docs/02 §5.3)."""
+"""Subdirectory of the evidence directory for the chart files."""
 
 VALIDATION_NOTES: Mapping[SavedState, str] = {
     SavedState.CURRENT: "CH-7 uses the saved validation result, which describes the current data.",

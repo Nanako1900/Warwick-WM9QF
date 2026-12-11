@@ -1,4 +1,4 @@
-"""Timing experiments that check the complexity claims of docs/04 §5 (FR-5.6, NFR-11).
+"""Timing experiments that check the stated complexity of the graph and the heap (FR-5.6, NFR-11).
 
 The functions only measure and return result rows; saving them as CSV and drawing charts is
 the job of the command-line ``benchmark`` subcommand. Inputs are generated from a fixed seed.
@@ -9,7 +9,8 @@ the job of the command-line ``benchmark`` subcommand. Inputs are generated from 
 2. :func:`time_top_k`: :func:`~basket_analytics.algorithms.heap.top_k` against sorting
    everything, for 10^2 to 10^6 candidates and k = 10, with the peak extra memory of each.
 3. :func:`time_pair_ranking`: building the graph and taking its k heaviest pairs, the
-   in-memory counterpart of the SQL self-join Q08 (docs/03 §9).
+   in-memory counterpart of the SQL self-join Q08, which
+   :mod:`basket_analytics.storage.sql_benchmark` times.
 
 Times are the best of ``repeats`` runs measured with :func:`time.perf_counter`; peak memory is
 measured with :mod:`tracemalloc` in a separate, untimed run because tracing slows code down.
@@ -89,7 +90,7 @@ class TopKTiming:
 
 @dataclass(frozen=True)
 class PairRankingTiming:
-    """One row of the graph-against-SQL experiment (docs/03 §9).
+    """One row of the experiment that compares the graph with the SQL self-join Q08.
 
     Attributes:
         baskets: Number of baskets the graph was built from.

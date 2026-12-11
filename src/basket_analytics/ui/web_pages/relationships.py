@@ -1,8 +1,8 @@
 """The Relationships page: items bought together, checked against chance (FR-6.7, FR-6.9).
 
-The recommendation table of docs/04 §4 (ALG-1) for a chosen item, k, ranking metric, minimum
-co-occurrence and scope, each row with the statistical annotation of docs/04 §7.4 from the
-saved validation result; the validation can be run from here and is saved for later sessions
+The recommendation table (ALG-1) for a chosen item, k, ranking metric, minimum co-occurrence
+and scope, each row with its z-score, adjusted p-value and verdict from the saved validation
+result; the validation can be run from here and is saved for later sessions
 (FR-4.13). Below it the hub items (ALG-3), the most common pairs (ALG-2) and triples (ALG-5),
 the items within a few steps of the chosen item (ALG-4, FR-5.8), and the charts CH-5 and
 CH-7. Everything comes from the cached :class:`AlgorithmService`.
@@ -144,7 +144,7 @@ def _saved_validation(config: AppConfig, scope: Scope) -> Saved:
 
 
 def _recommendations(config: AppConfig, choice: Choice, saved: Saved) -> None:
-    """The recommendation table, or why there is none (docs/04 §4)."""
+    """The recommendation table, or why there is none."""
     st.subheader(f"Bought together with {choice.item}")
     state, stored = saved
     if state is SavedState.CURRENT and stored is not None:
@@ -179,7 +179,7 @@ def _recommendations(config: AppConfig, choice: Choice, saved: Saved) -> None:
 
 
 def _lower_min_count() -> None:
-    """Set the minimum co-occurrence box to its lowest value (docs/04 §4)."""
+    """Set the minimum co-occurrence box to its lowest value."""
     st.session_state[_MIN_COUNT_KEY] = LOWEST_MIN_COUNT
 
 
@@ -207,7 +207,7 @@ def _validation_section(config: AppConfig, scope: Scope, saved: Saved) -> None:
 
 
 def _validate(config: AppConfig, scope: Scope) -> str:
-    """Run the null model with the configured settings and save the result (docs/04 §7)."""
+    """Run the null model with the configured settings and save the result."""
     settings = config.validation
     version = repository(config).data_version()
     result = algorithms(config).validate_associations(

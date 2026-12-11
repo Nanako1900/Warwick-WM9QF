@@ -1,4 +1,4 @@
-"""Tests for CooccurrenceGraph (T-GRAPH-01 to 05) and breadth-first traversal (T-ALG-06).
+"""Tests for CooccurrenceGraph and breadth-first traversal (ALG-4).
 
 Hand-worked example used throughout: seven baskets over four items.
 
@@ -61,7 +61,7 @@ def snapshot(graph: CooccurrenceGraph) -> tuple[object, ...]:
     )
 
 
-# --------------------------------------------------------------------------- T-GRAPH-01
+# --------------------------------------------------------------------------- hand-worked example
 
 
 def test_basket_count_and_item_baskets(graph: CooccurrenceGraph):
@@ -164,7 +164,7 @@ def test_unknown_item_raises_record_not_found(
         call(graph)
 
 
-# --------------------------------------------------------------------------- T-GRAPH-02
+# --------------------------------------------------------------------------- symmetry
 
 
 def test_weights_are_symmetric(graph: CooccurrenceGraph):
@@ -180,7 +180,7 @@ def test_weight_sum_equals_sum_of_pairs_per_basket(graph: CooccurrenceGraph):
     assert sum(edge.weight for edge in graph.edges()) == expected
 
 
-# --------------------------------------------------------------------------- T-GRAPH-03
+# --------------------------------------------------------------------------- add and remove
 
 
 def test_add_then_remove_restores_the_graph(graph: CooccurrenceGraph):
@@ -249,7 +249,7 @@ def test_remove_rejects_an_empty_basket(graph: CooccurrenceGraph):
         graph.remove_basket([])
 
 
-# --------------------------------------------------------------------------- T-GRAPH-04
+# --------------------------------------------------------------------------- edge cases
 
 
 def test_single_item_basket_counts_the_item_but_adds_no_edge():
@@ -282,7 +282,7 @@ def test_add_rejects_an_empty_basket():
     assert graph.basket_count == 0
 
 
-# --------------------------------------------------------------------------- T-GRAPH-05
+# --------------------------------------------------------------------------- NetworkX
 
 
 def test_matches_networkx_on_random_baskets():
@@ -306,7 +306,7 @@ def test_matches_networkx_on_random_baskets():
     assert all(graph.degree(item) == reference.degree(item) for item in graph)
 
 
-# --------------------------------------------------------------------------- T-ALG-06
+# --------------------------------------------------------------------------- ALG-4
 
 
 @pytest.mark.parametrize(

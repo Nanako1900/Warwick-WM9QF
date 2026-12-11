@@ -1,4 +1,4 @@
-"""Tests for DataCleaner (FR-2.2 to FR-2.7, NFR-10, T-CLEAN-01 to T-CLEAN-10)."""
+"""Tests for DataCleaner (FR-2.2 to FR-2.7, NFR-10)."""
 
 from pathlib import Path
 

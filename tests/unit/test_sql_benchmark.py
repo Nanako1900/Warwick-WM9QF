@@ -1,4 +1,4 @@
-"""Tests for the database timing experiments of docs/03 §9 (FR-3.14, T-BENCH-02).
+"""Tests for the database timing experiments of the benchmark (FR-3.14).
 
 ``tiny_clean.csv`` has four baskets: member 1 on 2015-01-05 (bread, butter, milk) and
 2015-01-12 (bread, eggs, milk), member 2 on 2015-01-05 (bread, butter, jam, milk) and member 3

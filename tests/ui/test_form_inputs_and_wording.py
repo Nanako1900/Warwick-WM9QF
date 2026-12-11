@@ -1,4 +1,4 @@
-"""Unit tests for the dashboard's input checks and sentences (EXT-4, docs/02 §5.1, docs/04 §4)."""
+"""Unit tests for the dashboard's input checks and sentences (EXT-4)."""
 
 from dataclasses import replace
 from datetime import date

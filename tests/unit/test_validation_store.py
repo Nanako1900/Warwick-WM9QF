@@ -1,8 +1,8 @@
-"""Tests for saving and loading null-model results (docs/04 §7.4, FR-4.13).
+"""Tests for saving and loading null-model results (FR-4.13).
 
 The dashboard shows significance states from a saved result instead of rerunning the shuffles,
-so a saved result must come back exactly, infinities included (docs/04 §7.2a), and a result
-saved for data that have since changed must be recognisable as stale (docs/04 §2.5).
+so a saved result must come back exactly, infinities included, and a result
+saved for data that have since changed must be recognisable as stale.
 """
 
 import json
@@ -69,7 +69,7 @@ def test_round_trip_gives_the_same_result(store: ValidationStore, stored: Stored
 
 def test_infinities_are_saved_as_strict_json(store: ValidationStore, stored: StoredValidation):
     # min_pair_count 30 on four baskets: the frequent family is empty in every shuffle, so its
-    # extremes are infinite (docs/04 §7.2a).
+    # extremes are infinite.
     assert stored.result.frequent_pairs.upper == -math.inf
     assert stored.result.frequent_pairs.lower == math.inf
 

@@ -1,10 +1,10 @@
-"""The SQL console and the ``queries`` subcommand on the real dataset (docs/01 §3, docs/03 §4).
+"""The SQL console and the ``queries`` subcommand on the real dataset.
 
 Uses the configured limits from ``config.toml`` (1,000 rows, 2 seconds). Attacks run against
 a copy of the session database, never against ``real_db`` itself, so that a defect could not
 spoil the other golden tests. The two control tests show, on another copy, why the
 restrictions are needed: a plain ``mode=ro`` connection can be written through ``ATTACH``
-and copied with ``VACUUM INTO``, as docs/01 §3 says.
+and copied with ``VACUUM INTO``.
 """
 
 import csv

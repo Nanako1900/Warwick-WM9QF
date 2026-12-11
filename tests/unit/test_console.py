@@ -1,8 +1,8 @@
-"""Tests for SqlConsole: what it runs and how (docs/01 §3, FR-6.3).
+"""Tests for SqlConsole: what it runs and how (FR-6.3).
 
-T-SQL-01 (reading queries work), T-SQL-05 (row cap), T-SQL-06 (time limit), T-SQL-07 (SQLite's
-message is kept), named queries, query plans and the connection life cycle. Statements that
-must be refused are in ``test_console_refusals.py``.
+Reading queries work, the row cap, the time limit, SQLite's message kept on an error, named
+queries, query plans and the connection life cycle. Statements that must be refused are in
+``test_console_refusals.py``.
 """
 
 import sqlite3
@@ -46,7 +46,7 @@ def console(loaded_db: DatabaseManager) -> SqlConsole:
     return SqlConsole(loaded_db, row_limit=ROW_LIMIT, timeout_secs=TIMEOUT_SECS)
 
 
-# --------------------------------------------------------------------------- T-SQL-01
+# --------------------------------------------------------------------------- reading queries
 
 
 @pytest.mark.parametrize(
@@ -151,7 +151,7 @@ def test_run_named_checks_the_query_and_its_parameters(console: SqlConsole):
         console.run_named("Q02")
 
 
-# --------------------------------------------------------------------------- T-SQL-05
+# --------------------------------------------------------------------------- row cap
 
 
 def test_sql_05_more_rows_than_the_limit_are_cut_and_flagged(console: SqlConsole):
@@ -183,7 +183,7 @@ def test_row_limit_applies_to_named_queries(loaded_db: DatabaseManager):
     assert result.row_limit == 2
 
 
-# --------------------------------------------------------------------------- T-SQL-06
+# --------------------------------------------------------------------------- time limit
 
 
 def test_sql_06_a_query_that_never_ends_is_stopped_at_the_time_limit(
@@ -210,7 +210,7 @@ def test_the_time_limit_is_per_statement(loaded_db: DatabaseManager):
     assert console.execute("SELECT COUNT(*) FROM items").rows == ((5,),)
 
 
-# --------------------------------------------------------------------------- T-SQL-07
+# --------------------------------------------------------------------------- SQLite's message
 
 
 def test_sql_07_syntax_error_keeps_sqlites_message(console: SqlConsole):

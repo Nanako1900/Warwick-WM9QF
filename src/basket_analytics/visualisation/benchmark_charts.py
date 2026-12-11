@@ -1,4 +1,4 @@
-"""The two charts of the ``benchmark`` subcommand (FR-5.6, FR-3.14, docs/04 §5, docs/03 §9).
+"""The two charts of the ``benchmark`` subcommand (FR-5.6, FR-3.14).
 
 They draw a :class:`~basket_analytics.analytics.benchmark_service.BenchmarkReport` and are saved
 under ``<evidence_dir>/algorithms/`` for the report's appendix; they are not among the charts

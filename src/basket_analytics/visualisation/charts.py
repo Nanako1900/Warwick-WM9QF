@@ -1,10 +1,10 @@
-"""Charts CH-1 to CH-7 for the dashboard and the report (docs/01 FR-6.10, docs/02 §3).
+"""Charts CH-1 to CH-7 for the dashboard and the report (FR-6.9, FR-6.10).
 
 :class:`VisualisationService` turns the statistics of
 :class:`~basket_analytics.analytics.basket_analytics.BasketAnalytics` and the graph of
 :class:`~basket_analytics.analytics.algorithm_service.AlgorithmService` into matplotlib
 figures. The dashboard shows the returned ``Figure`` objects and the ``charts`` command saves
-the same objects as PNG files, so one code path serves both (docs/01 FR-6).
+the same objects as PNG files, so one code path serves both.
 
 Every chart has a title and two axis labels, describes what customers bought (never sales or
 revenue, which the data do not contain), and shows a "no data" message instead of raising when
@@ -86,7 +86,7 @@ NO_VALIDATION_MESSAGE = (
 
 
 class VisualisationService:
-    """Draws every chart of docs/01 as a matplotlib ``Figure`` and saves them as PNG files."""
+    """Draws every chart, CH-1 to CH-7, as a matplotlib ``Figure`` and saves them as PNG files."""
 
     def __init__(
         self, analytics: BasketAnalytics, algorithms: AlgorithmService, settings: AnalyticsSettings

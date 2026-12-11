@@ -1,4 +1,4 @@
-"""Tables for the dashboard and the command line, built from service results (docs/02 §5).
+"""Tables for the dashboard and the command line, built from service results.
 
 Every function turns domain objects into a :class:`pandas.DataFrame` whose columns are what
 the user sees. Nothing here queries data or decides anything about it: the services have done
@@ -37,7 +37,7 @@ LINE_COLUMNS = (
 """Columns of a table of basket lines, the fields of :class:`BasketLine` in order."""
 
 INDEPENDENT_LIFT = 1.0
-"""Lift of two items bought independently of each other (docs/04 §4)."""
+"""Lift of two items bought independently of each other."""
 
 ABOVE_INDEPENDENCE = "above independence"
 AT_OR_BELOW_INDEPENDENCE = "not above independence"
@@ -53,7 +53,7 @@ INDICATOR_COLUMNS = (
     "percentile",
     "within_chance",
 )
-"""Columns of the table comparing the real data with the shuffles (docs/04 §7.2)."""
+"""Columns of the table comparing the real data with the shuffles."""
 
 RECOMMENDATION_FORMATS = {
     "confidence": "%.3f",
@@ -124,7 +124,7 @@ def import_runs_frame(runs: Sequence[ImportRun]) -> pd.DataFrame:
 
 
 def cleaning_summary_frame(report: CleaningReport) -> pd.DataFrame:
-    """The counts of a cleaning report, one figure per row (FR-2)."""
+    """The counts of a cleaning report, one figure per row (FR-2.2)."""
     figures = [
         ("Raw rows", report.raw_rows),
         ("Rejected: missing value", report.missing_values),
@@ -154,7 +154,7 @@ def normalised_names_frame(report: CleaningReport) -> pd.DataFrame:
 
 
 def recommendation_frame(rows: Sequence[AnnotatedRecommendation], scope: Scope) -> pd.DataFrame:
-    """The recommendation table of docs/04 §4 with the statistical annotation of §7.4.
+    """The recommendation table, each row compared with chance.
 
     Every row has the co-occurrence count, confidence, lift and how the lift compares with
     independence, then the z-score, family-wise adjusted p-value and verdict of the pair; the
@@ -178,7 +178,7 @@ def recommendation_frame(rows: Sequence[AnnotatedRecommendation], scope: Scope) 
 
 
 def lift_reading(lift: float) -> str:
-    """Whether a lift is above that of independent items (docs/04 §4)."""
+    """Whether a lift is above that of independent items."""
     return ABOVE_INDEPENDENCE if lift > INDEPENDENT_LIFT else AT_OR_BELOW_INDEPENDENCE
 
 

@@ -1,10 +1,10 @@
-"""Configuration, services and shared rendering for the dashboard pages (docs/02 §5.1, §5.2).
+"""Configuration, services and shared rendering for the dashboard pages.
 
 The entry script reads the configuration once per run with :func:`load_dashboard_config`
 and keeps it in the session state; every page takes it from there with
 :func:`current_config` and builds the services it needs with the functions below.
 
-Connections and caching follow docs/02 §5.2: no SQLite connection is ever cached, because a
+Connections and caching: no SQLite connection is ever cached, because a
 Streamlit rerun may run on another thread. Repositories and the SQL console are cheap and are
 built on every run; each of their operations opens and closes its own connection. The only
 cached object is the :class:`AlgorithmService`, which holds the co-occurrence graphs and
@@ -61,7 +61,7 @@ NO_DATA_MESSAGE = (
 def load_dashboard_config(argv: Sequence[str]) -> AppConfig | None:
     """Read the configuration and keep it, or the reason it could not be read, for the pages.
 
-    The file is looked up as on the command line (docs/02 §5.1): ``--config PATH`` after
+    The file is looked up as on the command line: ``--config PATH`` after
     ``--`` on the ``streamlit run`` command line, then ``BASKET_CONFIG``, then ``config.toml``
     in the working directory. Arguments the dashboard does not know are ignored.
 

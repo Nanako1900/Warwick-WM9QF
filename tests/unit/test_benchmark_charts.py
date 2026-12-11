@@ -1,8 +1,8 @@
-"""Tests for the two charts of the ``benchmark`` subcommand (FR-5.6, FR-3.14, T-BENCH-01).
+"""Tests for the two charts of the ``benchmark`` subcommand (FR-5.6, FR-3.14).
 
 The report is built by hand, so each chart is checked against known numbers without running
 any experiment. Every series must differ from the others in line style and marker, not only in
-colour (docs/01 CH rules, visualisation/style.py).
+colour (visualisation/style.py).
 """
 
 import ast

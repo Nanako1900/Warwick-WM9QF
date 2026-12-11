@@ -1,5 +1,5 @@
-"""Tests for the permutation null model and the hypergeometric comparator (docs/04 §7,
-FR-4.13, T-STAT-01 to 04).
+"""Tests for the permutation null model and the hypergeometric comparator
+(FR-4.13).
 
 Hypergeometric tails are checked against exact sums of binomial coefficients; the
 Benjamini-Hochberg examples are worked out in the comments.
