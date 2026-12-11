@@ -1,0 +1,47 @@
+$ uv run basket-analytics ingest
+Ingested Supermarket_dataset_PAI.csv (MD5 b0f5c26394ad0f9572606ff706097770)
+38,765 raw rows -> 38,006 basket lines (759 duplicate rows merged, 0 rejected)
+Loaded, cleaned and stored in 0.23 seconds
+
+Cleaning report
+  Raw rows                  38,765
+  Rejected: missing_value        0
+  Rejected: invalid_member       0
+  Rejected: invalid_date         0
+  Duplicate groups             732
+  Merged duplicate rows        759
+  Basket lines              38,006
+  Units (sum of quantity)   38,765
+
+Rows per step
+  validate_columns       38,765  ->  38,765
+  reject_missing_values  38,765  ->  38,765
+  parse_member_ids       38,765  ->  38,765
+  parse_dates            38,765  ->  38,765
+  normalise_item_names   38,765  ->  38,765
+  merge_duplicates       38,765  ->  38,006
+  add_basket_keys        38,006  ->  38,006
+
+Quantity distribution
+  quantity 1  37,274
+  quantity 2     706
+  quantity 3      25
+  quantity 4       1
+
+Normalised item names (4)
+  'Instant food products'  ->  'instant food products'
+  'UHT-milk'               ->  'uht-milk'
+  'cream cheese '          ->  'cream cheese'
+  'roll products '         ->  'roll products'
+
+Database tables
+  members        3,898
+  items            167
+  baskets       14,963
+  basket_items  38,006
+  import_runs        3
+
+Outputs
+  Database       data/processed/basket.db
+  Cleaned lines  data/processed/cleaned_basket_lines.csv
+  Rejected rows  data/processed/rejected_rows.csv
