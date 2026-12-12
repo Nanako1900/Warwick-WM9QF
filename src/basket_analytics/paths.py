@@ -59,8 +59,11 @@ def short_paths(text: str) -> str:
         The text without the absolute paths of the user's directories.
     """
     shortened = relative_paths(text)
+    # An installation reached through a symbolic link names its files by the real directory.
     placeholders = {
+        os.path.realpath(sys.prefix): ENVIRONMENT_PLACEHOLDER,
         sys.prefix: ENVIRONMENT_PLACEHOLDER,
+        os.path.realpath(sys.base_prefix): PYTHON_PLACEHOLDER,
         sys.base_prefix: PYTHON_PLACEHOLDER,  # the same directory when there is no environment
         str(Path.home()): HOME_PLACEHOLDER,
     }

@@ -8,6 +8,7 @@ loaded from the CSV.
 
 import re
 import unicodedata
+import warnings
 from datetime import date, datetime
 
 from basket_analytics.exceptions import InvalidInputError
@@ -92,14 +93,18 @@ def check_date_format(date_format: str) -> None:
     """Check that a ``strptime`` format writes and reads back a whole calendar date.
 
     :data:`DATE_FORMAT_PROBE` is written with the format and read back with it; a format with
-    an unknown directive, or without the day, the month or the year, fails.
+    an unknown directive, or without the day, the month or the year, fails. From Python 3.13
+    ``strptime`` warns about a format with a day and no year; that format is refused here by
+    the comparison below, so the warning is not passed on.
 
     Raises:
         InvalidInputError: If the format cannot hold a whole date.
     """
     problem = f"{date_format!r} is not a date format with day, month and year"
     try:
-        read_back = datetime.strptime(DATE_FORMAT_PROBE.strftime(date_format), date_format)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            read_back = datetime.strptime(DATE_FORMAT_PROBE.strftime(date_format), date_format)
     except ValueError as error:
         raise InvalidInputError(f"{problem}: {error}.") from error
     if read_back.date() != DATE_FORMAT_PROBE:
