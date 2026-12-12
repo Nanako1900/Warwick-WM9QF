@@ -1,6 +1,6 @@
 $ uv run pytest --cov --cov-report=term-missing --no-header
 ============================= test session starts ==============================
-collected 2047 items
+collected 2048 items
 
 tests/integration/test_algorithm_service.py ............................ [  1%]
 .......                                                                  [  1%]
@@ -65,11 +65,11 @@ tests/unit/test_exporters.py ...............................             [ 74%]
 tests/unit/test_familywise.py ...................................        [ 76%]
 tests/unit/test_filters.py ........................                      [ 77%]
 tests/unit/test_graph.py ..........................................      [ 79%]
-tests/unit/test_heap.py ................................................ [ 82%]
+tests/unit/test_heap.py ................................................ [ 81%]
 .................                                                        [ 82%]
 tests/unit/test_loader.py ......................                         [ 83%]
 tests/unit/test_metrics.py ...........................                   [ 85%]
-tests/unit/test_paths.py .......                                         [ 85%]
+tests/unit/test_paths.py ........                                        [ 85%]
 tests/unit/test_queries.py ............................................. [ 87%]
 .........                                                                [ 88%]
 tests/unit/test_repository.py .....................                      [ 89%]
@@ -128,7 +128,7 @@ src/basket_analytics/storage/schema_upgrade.py              34      0      8    
 src/basket_analytics/storage/sql_benchmark.py              114      0     10      0   100%
 src/basket_analytics/storage/store.py                       10      0      0      0   100%
 src/basket_analytics/storage/writer.py                     134      0     22      0   100%
-src/basket_analytics/validation.py                          77      0     22      0   100%
+src/basket_analytics/validation.py                          80      0     22      0   100%
 src/basket_analytics/visualisation/__init__.py               0      0      0      0   100%
 src/basket_analytics/visualisation/benchmark_charts.py      83      0      8      0   100%
 src/basket_analytics/visualisation/charts.py               140      0     22      0   100%
@@ -136,6 +136,6 @@ src/basket_analytics/visualisation/network.py               75      0      6    
 src/basket_analytics/visualisation/null_model.py           108      0     22      0   100%
 src/basket_analytics/visualisation/style.py                 86      0      8      0   100%
 ----------------------------------------------------------------------------------------------------
-TOTAL                                                     3567      0    574      0   100%
+TOTAL                                                     3570      0    574      0   100%
 Required test coverage of 85.0% reached. Total coverage: 100.00%
-============================ 2047 passed in 56.43s =============================
+============================ 2048 passed in 57.76s =============================
