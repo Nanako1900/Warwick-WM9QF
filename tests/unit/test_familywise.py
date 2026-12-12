@@ -21,12 +21,10 @@ import pytest
 from basket_analytics.algorithms.familywise import (
     BORDERLINE_P_VALUE,
     CLEAR_P_VALUE,
-    NOMINAL_Z,
     AdjustedPValues,
     AdjustedPVerdict,
     FamilyThresholds,
     ShuffleWeights,
-    SignificanceState,
     nearest_rank,
 )
 from basket_analytics.algorithms.graph import CooccurrenceGraph
@@ -194,35 +192,25 @@ def test_verdict_of_an_adjusted_p_value(p_value: float, verdict: AdjustedPVerdic
     assert str(AdjustedPVerdict.BORDERLINE) == "borderline: not robust to the number of shuffles"
 
 
-# --------------------------------------------------------------------------- the three states
+# --------------------------------------------------------------------------- infinite z-scores
 
 
-@pytest.mark.parametrize(
-    ("z", "state"),
-    [
-        (0.0, SignificanceState.WITHIN_CHANCE),
-        (1.99, SignificanceState.WITHIN_CHANCE),
-        (-1.99, SignificanceState.WITHIN_CHANCE),
-        (2.0, SignificanceState.NOMINALLY_UNUSUAL),
-        (3.0, SignificanceState.NOMINALLY_UNUSUAL),  # the critical value itself is not beyond
-        (3.01, SignificanceState.BEYOND_CHANCE),
-        (-2.5, SignificanceState.NOMINALLY_UNUSUAL),
-        (-3.5, SignificanceState.BEYOND_CHANCE),
-    ],
-)
-def test_state_against_nominal_and_family_wise_thresholds(z: float, state: SignificanceState):
-    assert NOMINAL_Z == 2.0
-    assert thresholds(upper=3.0, lower=-3.0).state(z) is state
-
-
-def test_infinite_critical_value_means_nothing_is_beyond_chance():
-    assert thresholds(upper=math.inf, lower=-3.0).state(math.inf) is (
-        SignificanceState.NOMINALLY_UNUSUAL
+def test_an_infinite_z_ties_with_the_shuffles_whose_maximum_is_infinite():
+    # A pair that never varies over the shuffles but differs from them has z = +inf; so does
+    # the maximum of a shuffle in which some such pair occurs. The adjusted p-value counts
+    # those shuffles as at least as extreme, so the pair is not called beyond chance.
+    family = FamilyThresholds(
+        min_count=1,
+        upper=math.inf,
+        lower=-3.0,
+        maxima=(math.inf, 1.0, 2.0),
+        minima=(-1.0, -2.0, -3.0),
     )
 
+    p_values = family.adjusted_p(math.inf)
 
-def test_nominal_threshold_comes_first_when_the_critical_value_is_lower():
-    assert thresholds(upper=1.5, lower=-1.5).state(1.8) is SignificanceState.WITHIN_CHANCE
+    assert p_values.positive == (1 + 1) / (3 + 1)
+    assert AdjustedPVerdict.of(p_values.positive) is AdjustedPVerdict.WITHIN_CHANCE
 
 
 # --------------------------------------------------------------------------- with the validator
@@ -234,8 +222,6 @@ def test_planted_association_is_beyond_chance_in_both_families():
     )
 
     deviation = result.deviation("nachos", "salsa")
-    assert deviation.state is SignificanceState.BEYOND_CHANCE
-    assert deviation.frequent_state is SignificanceState.BEYOND_CHANCE
     assert deviation.z_score > result.all_pairs.upper
     assert deviation.z_score > result.frequent_pairs.upper
     # No shuffle comes near it, so both p-values are the smallest possible: 1 / (R + 1).
@@ -244,6 +230,32 @@ def test_planted_association_is_beyond_chance_in_both_families():
     assert deviation.frequent_adjusted_p.positive == 1 / 51
     assert result.strongest_pair() == deviation
     assert result.smallest_adjusted_p() == 1 / 51
+
+
+def test_verdict_counts_follow_the_adjusted_p_values_not_the_critical_value():
+    # With 50 shuffles nachos and salsa lie above the family-wise critical value, but their
+    # adjusted p-value cannot fall below 1 / 51, so the verdict is borderline, as in the
+    # recommendation table; the counts must say the same.
+    result = AssociationValidator(repetitions=50, seed=8, min_pair_count=10).validate(
+        planted_rows()
+    )
+    planted = result.deviation("nachos", "salsa")
+
+    counts = result.verdict_counts()
+
+    assert planted.z_score > result.frequent_pairs.upper
+    assert planted.frequent_adjusted_p == AdjustedPValues(1 / 51, 1.0)
+    # Counted by hand once from the pairs' adjusted p-values for this seed. 17 pairs share at
+    # least 10 baskets. With 50 shuffles an adjusted p-value is at least 1 / 51 = 0.020, so none
+    # is beyond chance (below 0.01). Two are borderline (below 0.1): nachos and salsa (z 24.0),
+    # which no shuffle reaches, at 1 / 51, and item 00 and nachos (z 3.6), reached by one
+    # shuffle, at 2 / 51. The other 15 are within chance.
+    assert counts == {
+        AdjustedPVerdict.BEYOND_CHANCE: 0,
+        AdjustedPVerdict.BORDERLINE: 2,
+        AdjustedPVerdict.WITHIN_CHANCE: 15,
+    }
+    assert list(counts) == list(AdjustedPVerdict)  # every verdict, in a fixed order
 
 
 def test_a_clear_call_needs_at_least_100_shuffles():
@@ -273,10 +285,11 @@ def test_random_data_rarely_yield_a_family_wise_pair():
         result = AssociationValidator(
             repetitions=30, seed=1_000 + seed, min_pair_count=10, comparator_repetitions=0
         ).validate(exchangeable_rows(seed))
-        beyond = SignificanceState.BEYOND_CHANCE
+        families = (result.all_pairs, result.frequent_pairs)
         runs_with_a_call += any(
-            beyond in (deviation.state, deviation.frequent_state)
+            not family.lower <= deviation.z_score <= family.upper
             for deviation in result.pair_deviations
+            for family in families
         )
 
     assert runs_with_a_call <= 6

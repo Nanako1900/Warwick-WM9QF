@@ -11,12 +11,16 @@ from pathlib import Path
 
 import pytest
 from tests.integration.test_cli import ingested_config, write_config
+from tests.unit.test_familywise import planted_rows
 
-from basket_analytics.analytics.validation_store import ValidationStore
+from basket_analytics.algorithms.validation import AssociationValidator
+from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
+from basket_analytics.analytics.validation_store import StoredValidation, ValidationStore
 from basket_analytics.config import AppConfig
+from basket_analytics.models import DataVersion
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
-from basket_analytics.ui import cli_dashboard
+from basket_analytics.ui import cli_dashboard, cli_validate
 from basket_analytics.ui.cli import main
 from basket_analytics.visualisation.charts import CHART_FILES
 
@@ -97,7 +101,105 @@ def test_validate_summary_files(tmp_path: Path, tiny_clean_csv: Path):
     assert markdown.startswith("# Association validation")
     assert "| measure | real |" in markdown
     assert "- pair: bread and milk" in markdown
-    assert "- pairs beyond chance: 0" in markdown
+    assert "- pairs tested: 3" in markdown  # bread-butter, bread-milk, butter-milk
+    assert "- beyond chance (adjusted p below 0.01): 0" in markdown
+    assert "- borderline (adjusted p from 0.01 to below 0.1): 0" in markdown
+    assert "- within chance (adjusted p 0.1 or more): 3" in markdown
+    assert "before allowing for multiple comparisons" in markdown
+    assert "nominally unusual" not in markdown
+
+
+def test_summary_counts_the_verdicts_of_the_table_not_passes_of_the_critical_value():
+    result = AssociationValidator(repetitions=50, seed=8, min_pair_count=10).validate(
+        planted_rows()
+    )
+    planted = result.deviation("nachos", "salsa")
+    stored = StoredValidation(result, Scope.BASKET, DataVersion("x", 1))
+
+    markdown = cli_validate.render_markdown(stored)
+
+    # Past the critical value, but with 50 shuffles its adjusted p-value is 1 / 51: borderline.
+    assert planted.z_score > result.frequent_pairs.upper
+    # Counted by hand once from the pairs' adjusted p-values for this seed. 17 pairs share at
+    # least 10 baskets. With 50 shuffles an adjusted p-value is at least 1 / 51 = 0.020, so none
+    # is beyond chance (below 0.01). Two are borderline (below 0.1): nachos and salsa (z 24.0),
+    # which no shuffle reaches, at 1 / 51, and item 00 and nachos (z 3.6), reached by one
+    # shuffle, at 2 / 51. The other 15 are within chance.
+    assert "- pairs tested: 17" in markdown
+    assert "- beyond chance (adjusted p below 0.01): 0" in markdown
+    assert "- borderline (adjusted p from 0.01 to below 0.1): 2" in markdown
+    assert "- within chance (adjusted p 0.1 or more): 15" in markdown
+
+
+MEMBER_FILES = {
+    "validation_member.json",
+    "validation_summary_member.csv",
+    "validation_summary_member.md",
+    "ch7_observed_vs_shuffled_member.png",
+}
+
+
+def test_validate_at_member_scope_writes_its_own_files_beside_the_basket_files(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = validated_config(tmp_path, tiny_clean_csv)
+    main(["--config", str(config), "validate"])
+    basket_files = {path.name: path.read_bytes() for path in (tmp_path / ALGORITHMS).iterdir()}
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "validate", "--scope", "member"])
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert out.startswith("Permutation null model at member level: 5 shuffles, seed 3;")
+    assert "pairs in at least the threshold number of members" in out
+    written = {path.name for path in (tmp_path / ALGORITHMS).iterdir()}
+    assert written == set(basket_files) | MEMBER_FILES
+    for name, data in basket_files.items():
+        assert (tmp_path / ALGORITHMS / name).read_bytes() == data, name
+    markdown = (tmp_path / ALGORITHMS / "validation_summary_member.md").read_text("utf-8")
+    assert "Permutation null model at member level" in markdown
+    assert "- members together: " in markdown
+    assert "baskets" not in markdown.replace("basket-analytics", "")
+    settings = AppConfig.from_file(config)
+    version = BasketRepository(DatabaseManager(settings.paths.database)).data_version()
+    saved = ValidationStore(settings.paths.evidence_dir).load_current(version, Scope.MEMBER)
+    assert saved is not None
+    assert "scope='member'" in (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+
+
+def test_validate_refuses_an_unknown_scope(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = validated_config(tmp_path, tiny_clean_csv)
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "validate", "--scope", "aisle"])
+
+    err = capsys.readouterr().err
+    assert exit_code == 2
+    assert "invalid choice: 'aisle' (choose from basket, member)" in err
+
+
+def test_validate_fails_before_shuffling_when_the_evidence_directory_cannot_be_written(
+    tmp_path: Path,
+    tiny_clean_csv: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = validated_config(tmp_path, tiny_clean_csv)
+    (tmp_path / "evidence").write_text("a file where the directory should be", encoding="utf-8")
+    shuffled: list[object] = []
+    monkeypatch.setattr(
+        AlgorithmService, "validate_associations", lambda *args: shuffled.append(args)
+    )
+    capsys.readouterr()
+
+    exit_code = main(["--config", str(config), "validate"])
+
+    assert exit_code == 1
+    assert capsys.readouterr().err.startswith("Error: Cannot write ")
+    assert shuffled == []
 
 
 def test_validate_is_recorded_in_the_activity_log(tmp_path: Path, tiny_clean_csv: Path):

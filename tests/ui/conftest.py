@@ -17,6 +17,17 @@ from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
 from basket_analytics.pipeline import IngestionPipeline
 
 
+@pytest.fixture(autouse=True)
+def no_project_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name a configuration file that does not exist, until a test writes its own.
+
+    Without ``BASKET_CONFIG`` the dashboard reads ``config.toml`` in the working directory,
+    which for the test run is the project's own: a page opened by a test that forgot its
+    configuration would write to the project's database and activity log.
+    """
+    monkeypatch.setenv(CONFIG_ENV_VAR, str(tmp_path / "no_configuration.toml"))
+
+
 @pytest.fixture
 def config_path(
     tmp_path: Path, tiny_clean_csv: Path, monkeypatch: pytest.MonkeyPatch

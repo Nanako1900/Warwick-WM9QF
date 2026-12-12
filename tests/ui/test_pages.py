@@ -19,10 +19,18 @@ import pytest
 from streamlit.testing.v1 import AppTest
 from tests.ui.app_support import APP_SCRIPT, PAGE_SCRIPTS, write_config
 
-from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
+from basket_analytics.config import (
+    CONFIG_ENV_VAR,
+    MAX_MIN_COUNT,
+    MAX_SQL_ROW_LIMIT,
+    MAX_TOP_N,
+    AppConfig,
+)
+from basket_analytics.exceptions import StorageError
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
 from basket_analytics.ui.web_services import NO_DATA_MESSAGE
+from basket_analytics.ui.wording import NO_ITEMS_MESSAGE
 
 OpenPage = Callable[[str], AppTest]
 PAGES_WITHOUT_DATA = {"web_pages/data.py", "web_pages/activity_log.py"}
@@ -73,6 +81,25 @@ def test_ui_01_every_page_opens_with_data(open_page: OpenPage, page: str):
     assert NO_DATA_MESSAGE not in texts(app.info)
 
 
+@pytest.mark.parametrize("page", PAGE_SCRIPTS)
+@pytest.mark.usefixtures("loaded")
+def test_every_page_opens_with_the_largest_settings_the_configuration_accepts(
+    tmp_path: Path, tiny_clean_csv: Path, open_page: OpenPage, page: str
+):
+    write_config(
+        tmp_path,
+        tiny_clean_csv,
+        default_top_n=MAX_TOP_N,
+        min_count=MAX_MIN_COUNT,
+        sql_row_limit=MAX_SQL_ROW_LIMIT,
+    )
+
+    app = open_page(page)
+
+    assert not app.exception
+    assert texts(app.error) == []
+
+
 def test_a_broken_configuration_is_reported_on_every_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_page: OpenPage
 ):
@@ -98,6 +125,58 @@ def test_errors_name_files_relative_to_the_working_directory(
         "The dashboard cannot read its configuration: Cannot read configuration file missing.toml: "
     )
     assert str(tmp_path) not in error
+
+
+def fail_to_count(*_args: object) -> int:
+    raise StorageError("Counting the basket lines failed: database is locked")
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_read_that_fails_on_every_rerun_is_logged_once_until_it_succeeds(
+    config: AppConfig, monkeypatch: pytest.MonkeyPatch, open_page: OpenPage
+):
+    # A locked database makes the same read fail on every rerun, every few seconds.
+    def failures() -> int:
+        return log_text(config).count("result=failure")
+
+    count_lines = BasketRepository.count_lines
+    monkeypatch.setattr(BasketRepository, "count_lines", fail_to_count)
+    app = open_page("web_pages/browse.py")
+    app.run()
+    app.run()
+
+    assert texts(app.error) == ["Counting the basket lines failed: database is locked"]
+    assert failures() == 1
+
+    # The other program lets go: the read succeeds and the failure is forgotten.
+    monkeypatch.setattr(BasketRepository, "count_lines", count_lines)
+    app.run()
+    assert texts(app.error) == []
+    monkeypatch.setattr(BasketRepository, "count_lines", fail_to_count)
+    app.run()
+
+    assert failures() == 2
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_database_that_cannot_be_reached_is_explained_without_a_traceback(
+    config: AppConfig, monkeypatch: pytest.MonkeyPatch, open_page: OpenPage
+):
+    real_stat = Path.stat
+
+    def stat(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == config.paths.database:
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+    app = open_page("web_pages/browse.py")
+
+    assert not app.exception
+    [error] = texts(app.error)
+    assert error.startswith("Cannot open the database ")
+    assert error.endswith("basket.db: Permission denied")
 
 
 @pytest.mark.usefixtures("loaded")
@@ -201,6 +280,32 @@ def test_ui_02_browse_shows_every_line_then_the_filtered_ones(open_page: OpenPag
     table = app.dataframe[0].value
     assert table[["basket_key", "item_name"]].values.tolist() == [["1_2015-01-12", "milk"]]
     assert "Filters: item name contains 'milk'; from 2015-01-06" in texts(app.caption)
+
+
+@pytest.mark.usefixtures("loaded")
+def test_browse_says_once_that_nothing_matches(open_page: OpenPage):
+    app = open_page("web_pages/browse.py")
+    app.text_input(key="browse_member").input("99")
+
+    app.button(key="browse_apply").click().run()
+
+    shown = texts(app.caption) + texts(app.markdown) + texts(app.info)
+    assert sum("No basket line matches these filters." in text for text in shown) == 1
+    assert len(app.dataframe) == 0
+
+
+@pytest.mark.usefixtures("loaded")
+def test_relationships_with_every_basket_deleted_says_there_is_nothing_to_choose(
+    config: AppConfig, open_page: OpenPage
+):
+    for basket_id in (1, 2, 3, 4):
+        store(config).delete_basket(basket_id)
+
+    app = open_page("web_pages/relationships.py")
+
+    assert not app.exception
+    assert NO_ITEMS_MESSAGE in texts(app.info)
+    assert [link.label for link in app.page_link] == ["Go to the Data page"]
 
 
 @pytest.mark.usefixtures("loaded")

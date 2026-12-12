@@ -181,3 +181,10 @@ basket 4 (1).
 | size ≥ 4 / ≤ 1 / exactly 3 | 4 / 1 / 6 |
 | item `jam` and size ≥ 4 | 1: only the jam line, although its basket has 4 items |
 | item in ≥ 3 / ≥ 2 / ≥ 4 baskets | 6 (bread, milk) / 10 (all but jam) / 0 |
+
+## `earlier_schema.sql` — the database schema before the quantity limit
+
+`storage/schema.sql` as it was before basket lines were limited to whole quantities from 1 to
+1,000 and before `baskets` had data-version triggers. It builds a database such as an earlier
+version of the program left behind, to check that creating the schema upgrades it in place
+(`tests/unit/test_database.py`).

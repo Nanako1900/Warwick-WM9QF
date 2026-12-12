@@ -1,5 +1,7 @@
 """Tests for ActivityLogger (EXT-3)."""
 
+import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,10 +13,14 @@ from basket_analytics.exceptions import (
     ConfigError,
     DataLoadError,
     InvalidInputError,
+    MissingColumnsError,
+    NoDataError,
+    QueryError,
     RecordConflictError,
     RecordNotFoundError,
     StorageError,
 )
+from basket_analytics.paths import PYTHON_PLACEHOLDER
 
 
 @pytest.fixture
@@ -96,14 +102,44 @@ def test_paths_under_the_working_directory_are_written_relative_to_it(
     ]
 
 
+def test_tracebacks_name_no_file_by_its_path_under_the_home_directory(
+    tmp_path: Path, log_file: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # The working directory is elsewhere, so only the other shortenings can hide the frames
+    # of this test file (in the project), of the standard library and of installed packages.
+    monkeypatch.chdir(tmp_path)
+    logger = ActivityLogger(log_file)
+    try:
+        try:
+            json.loads("{")  # fails inside the standard library, whose frames name its files
+        except ValueError as error:
+            raise StorageError("The saved file is not valid") from error
+    except StorageError as error:
+        logger.record_failure("read", error, {})
+    finally:
+        logger.close()
+
+    text = log_file.read_text(encoding="utf-8").replace("\\", "/")
+    assert "Traceback" in text
+    for directory in {Path.home(), Path(sys.prefix), Path(sys.base_prefix)}:
+        assert directory.as_posix() not in text
+    assert f"{PYTHON_PLACEHOLDER}/" in text  # the frames of json/decoder.py
+    if Path(__file__).is_relative_to(Path.home()):  # a project under the home directory
+        assert "~/" in text
+
+
 @pytest.mark.parametrize(
     ("error", "level"),
     [
         (InvalidInputError("Date must be a real calendar date"), "WARNING"),
         (RecordNotFoundError("Basket 99 does not exist."), "WARNING"),
         (RecordConflictError("An item called 'jam' already exists."), "WARNING"),
+        (QueryError("The statement was rejected: only queries that read data"), "WARNING"),
+        (NoDataError("No data has been imported yet."), "WARNING"),
+        (MissingColumnsError(["Date"], "data.csv"), "WARNING"),
         (DataLoadError("Cannot read data.csv"), "ERROR"),
         (StorageError("The database is locked."), "ERROR"),
+        (ConfigError("Cannot open activity log"), "ERROR"),
     ],
 )
 def test_a_refused_request_is_a_warning_and_a_failure_of_the_system_an_error(
@@ -114,6 +150,24 @@ def test_a_refused_request_is_a_warning_and_a_failure_of_the_system_an_error(
     [record] = read_recent_records(log_file, 1)
     assert (record.level, record.result) == (level, "failure")
     assert "Traceback" not in record.detail
+
+
+def raised(error: BasketSystemError) -> BasketSystemError:
+    """``error`` after it was raised, so that it has a traceback."""
+    try:
+        raise error
+    except BasketSystemError as caught:
+        return caught
+
+
+def test_only_a_failure_of_the_system_carries_its_traceback(
+    activity_logger: ActivityLogger, log_file: Path
+):
+    activity_logger.record_failure("sql", raised(QueryError("rejected")), {})
+    assert "Traceback" not in log_file.read_text(encoding="utf-8")
+
+    activity_logger.record_failure("browse", raised(StorageError("disk I/O error")), {})
+    assert "Traceback" in log_file.read_text(encoding="utf-8")
 
 
 def test_long_parameter_summary_is_truncated(activity_logger: ActivityLogger, log_file: Path):

@@ -23,10 +23,15 @@ import pytest
 from tests.support.data import import_frame
 from tests.support.in_memory_store import InMemoryBasketStore
 
-from basket_analytics.algorithms.familywise import AdjustedPVerdict, SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPVerdict
 from basket_analytics.algorithms.graph import Edge
 from basket_analytics.algorithms.metrics import LiftMetric
 from basket_analytics.algorithms.recommend import HubItem, ItemTriple
+from basket_analytics.algorithms.validation import (
+    MAX_SHUFFLED_ROWS,
+    MAX_TOTAL_SHUFFLED_ROWS,
+    AssociationValidator,
+)
 from basket_analytics.analytics.algorithm_service import (
     AlgorithmService,
     AnnotatedRecommendation,
@@ -36,6 +41,7 @@ from basket_analytics.exceptions import InvalidInputError, RecordNotFoundError
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
 from basket_analytics.storage.store import BasketStore
+from basket_analytics.validation import MAX_QUANTITY
 
 
 def make_store(kind: str, tmp_path: Path, cleaned: pd.DataFrame) -> BasketStore:
@@ -79,7 +85,7 @@ def test_recommend_by_count_and_by_lift(service: AlgorithmService):
 def test_recommendations_are_unannotated_before_validation(service: AlgorithmService):
     rows = service.recommend("milk", 2, "lift")
 
-    assert all(row.deviation is None and row.state is None for row in rows)
+    assert all(row.deviation is None and row.verdict is None for row in rows)
 
 
 def test_unknown_item_and_bad_arguments(service: AlgorithmService):
@@ -119,6 +125,16 @@ def test_related_within(service: AlgorithmService):
     assert service.related_within("eggs", 2, min_weight=2) == {"eggs": 0}
     with pytest.raises(InvalidInputError):
         service.related_within("eggs", -1)
+
+
+def test_linked_items_refuses_a_minimum_below_one_before_reading_the_data(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    store = InMemoryBasketStore([(1, "2015-01-05", "milk", 1)])
+    monkeypatch.setattr(store, "data_version", lambda: pytest.fail("read the data"))
+
+    with pytest.raises(InvalidInputError, match="min_weight must be at least 1, got 0"):
+        AlgorithmService(store).linked_items(0)
 
 
 def test_linked_items_counts_the_items_with_a_link_at_the_minimum(service: AlgorithmService):
@@ -163,17 +179,53 @@ def test_validation_expands_quantities_into_raw_rows(
     assert result.min_pair_count == 2
 
 
+def test_validation_refuses_more_raw_rows_than_it_can_shuffle_before_expanding_them(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # 501 lines of the largest quantity are 501,000 raw rows: one more line than the bound
+    # allows. The check adds up the quantities, so no row is built and nothing is shuffled.
+    lines = MAX_SHUFFLED_ROWS // MAX_QUANTITY + 1
+    store = InMemoryBasketStore(
+        (member, "2015-01-05", "milk", MAX_QUANTITY) for member in range(1, lines + 1)
+    )
+    validated: list[object] = []
+    monkeypatch.setattr(AssociationValidator, "validate", lambda *args: validated.append(args))
+
+    with pytest.raises(InvalidInputError, match=r"501,000 raw rows .* at most 500,000"):
+        AlgorithmService(store).validate_associations(shuffles=3, seed=1)
+
+    assert validated == []
+
+
+def test_validation_refuses_more_rows_in_all_than_it_shuffles_before_expanding_them(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # 101 lines of the largest quantity are 101,000 raw rows; 1,000 shuffles of them would
+    # shuffle 101 million rows, above the limit of 100 million.
+    lines = MAX_TOTAL_SHUFFLED_ROWS // (1_000 * MAX_QUANTITY) + 1
+    store = InMemoryBasketStore(
+        (member, "2015-01-05", "milk", MAX_QUANTITY) for member in range(1, lines + 1)
+    )
+    validated: list[object] = []
+    monkeypatch.setattr(AssociationValidator, "validate", lambda *args: validated.append(args))
+
+    with pytest.raises(InvalidInputError, match=r"101,000 raw rows .* 1,000 shuffles"):
+        AlgorithmService(store).validate_associations(shuffles=1_000, seed=1)
+
+    assert validated == []
+
+
 def test_recommendations_carry_the_validation_of_their_scope(service: AlgorithmService):
     result = service.validate_associations(shuffles=5, seed=3, min_pair_count=2)
 
     rows = service.recommend("milk", 5, "count")
     bread, eggs = rows[0], rows[2]
     assert bread.deviation == result.deviation("bread", "milk")
-    assert bread.state == result.deviation("bread", "milk").frequent_state  # 3 >= 2: frequent
+    assert bread.verdict is not None  # 3 >= 2: frequent
     assert eggs.deviation is not None
-    assert eggs.deviation.frequent_state is None  # eggs-milk 1 < 2
-    assert eggs.state == eggs.deviation.state
-    assert isinstance(eggs.state, SignificanceState)
+    assert eggs.deviation.frequent_adjusted_p is None  # eggs-milk 1 < 2
+    assert eggs.verdict is None  # not tested: no verdict from the family of all pairs
+    assert (bread.pair_threshold, eggs.pair_threshold) == (2, 2)
     assert all(
         row.deviation is None for row in service.recommend("milk", 5, "count", scope=Scope.MEMBER)
     )
@@ -251,15 +303,28 @@ def test_annotation_gives_the_adjusted_p_and_verdict_of_bought_together_more_oft
 ):
     result = service.validate_associations(shuffles=5, seed=3, min_pair_count=2)
 
-    bread, _, eggs, *_ = service.recommend("milk", 5, "count")
+    bread = service.recommend("milk", 5, "count")[0]
 
     frequent = result.deviation("bread", "milk").frequent_adjusted_p
     assert frequent is not None
     assert bread.adjusted_p == frequent.positive  # bread-milk is in the frequent family
-    assert bread.verdict == AdjustedPVerdict.of(frequent.positive)
-    eggs_p = result.deviation("eggs", "milk").adjusted_p.positive  # eggs-milk 1 < 2: all pairs
-    assert eggs.adjusted_p == eggs_p
-    assert eggs.verdict == AdjustedPVerdict.of(eggs_p)
+    # With 5 shuffles no adjusted p-value is below 1 / 6, above the 0.1 of "borderline".
+    assert frequent.positive >= 1 / 6
+    assert bread.verdict is AdjustedPVerdict.WITHIN_CHANCE
+
+
+def test_a_pair_below_the_validation_threshold_is_not_tested(service: AlgorithmService):
+    # eggs-milk share 1 basket, below the threshold 2: its p-value in the family of all pairs
+    # must not be shown next to the frequent-pair p-values, so the pair gets no verdict.
+    service.validate_associations(shuffles=5, seed=3, min_pair_count=2)
+
+    eggs = next(
+        row for row in service.recommend("milk", 5, "count") if row.recommendation.item == "eggs"
+    )
+
+    assert eggs.deviation is not None  # its z-score is still known
+    assert (eggs.adjusted_p, eggs.verdict) == (None, None)
+    assert eggs.pair_threshold == 2
 
 
 def test_without_validation_there_is_no_adjusted_p_or_verdict(service: AlgorithmService):
@@ -267,3 +332,4 @@ def test_without_validation_there_is_no_adjusted_p_or_verdict(service: Algorithm
 
     assert row.adjusted_p is None
     assert row.verdict is None
+    assert row.pair_threshold is None

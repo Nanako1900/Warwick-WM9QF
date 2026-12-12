@@ -18,6 +18,7 @@ from basket_analytics.exceptions import (
 from basket_analytics.models import BasketFilter, BasketLine
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
+from basket_analytics.validation import MAX_QUANTITY
 
 BREAD, BUTTER, EGGS, JAM, MILK = 1, 2, 3, 4, 5
 TINY_COUNTS = {"members": 3, "items": 5, "baskets": 4, "basket_items": 11}
@@ -93,6 +94,51 @@ def test_repo_12_quantity_below_one_is_rejected(repository: BasketRepository, qu
         repository.update_quantity(1, MILK, quantity)
 
     assert basket_contents(repository, 1)["milk"] == 2
+
+
+def test_adding_may_fill_a_line_up_to_the_largest_quantity(repository: BasketRepository):
+    line = repository.add_line(1, date(2015, 1, 5), "milk", quantity=MAX_QUANTITY - 2)
+
+    assert line.quantity == MAX_QUANTITY  # 2 already stored
+
+
+def test_adding_beyond_the_largest_quantity_of_a_line_is_refused_and_changes_nothing(
+    repository: BasketRepository,
+):
+    version = repository.data_version()
+
+    with pytest.raises(InvalidInputError, match=r"already holds 2 .* at most 1,000"):
+        repository.add_line(1, date(2015, 1, 5), "milk", quantity=MAX_QUANTITY - 1)
+
+    assert basket_contents(repository, 1)["milk"] == 2
+    assert repository.data_version() == version
+
+
+def test_a_huge_quantity_never_reaches_the_database(repository: BasketRepository):
+    overview = repository.run_named("Q01").rows
+
+    with pytest.raises(InvalidInputError, match="Quantity"):
+        repository.add_line(1, date(2015, 1, 5), "milk", quantity=2**63 - 1)
+
+    assert repository.run_named("Q01").rows == overview  # the units still add up
+
+
+def test_a_quantity_above_the_largest_quantity_cannot_be_set(repository: BasketRepository):
+    with pytest.raises(InvalidInputError, match="1,000"):
+        repository.update_quantity(1, MILK, MAX_QUANTITY + 1)
+
+    assert basket_contents(repository, 1)["milk"] == 2
+
+
+def test_replacing_an_item_cannot_merge_two_lines_beyond_the_largest_quantity(
+    repository: BasketRepository,
+):
+    repository.update_quantity(1, MILK, MAX_QUANTITY)
+
+    with pytest.raises(InvalidInputError, match=r"already holds 1,000 .* at most 1,000"):
+        repository.replace_line_item(1, BREAD, "milk")
+
+    assert basket_contents(repository, 1) == {"bread": 1, "butter": 1, "milk": MAX_QUANTITY}
 
 
 def test_repo_13_delete_one_line(repository: BasketRepository):

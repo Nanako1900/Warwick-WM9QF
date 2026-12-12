@@ -5,10 +5,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from basket_analytics.exceptions import MissingColumnsError
+from basket_analytics.exceptions import InvalidInputError, MissingColumnsError
 from basket_analytics.ingestion.cleaner import (
     CLEAN_COLUMNS,
     INVALID_DATE,
+    INVALID_ITEM,
     INVALID_MEMBER,
     MISSING_VALUE,
     REJECT_COLUMNS,
@@ -17,6 +18,7 @@ from basket_analytics.ingestion.cleaner import (
 )
 from basket_analytics.ingestion.loader import DataLoader
 from basket_analytics.models import StepRowCount
+from basket_analytics.validation import MAX_QUANTITY
 
 SOURCE_COLUMNS = ["Member_number", "Date", "itemDescription"]
 
@@ -133,6 +135,20 @@ def test_date_format_is_configurable():
     assert result.cleaned["basket_date"].tolist() == ["2015-01-05"]
 
 
+@pytest.mark.parametrize("date_format", ["%Q", "%d-%m", "%Y", "%H:%M"])
+def test_a_date_format_that_cannot_read_a_full_date_is_refused(date_format: str):
+    with pytest.raises(InvalidInputError, match="day, month and year"):
+        DataCleaner(date_format)
+
+
+@pytest.mark.parametrize("day", [" 05-01-2015 ", "05-01-2015\t", "  5-1-2015"])
+def test_spaces_around_a_date_are_ignored(day: str):
+    result = clean(("1", day, "milk"))
+
+    assert result.rejected.empty
+    assert result.cleaned["basket_date"].tolist() == ["2015-01-05"]
+
+
 def test_dates_without_zero_padding_are_accepted():
     result = clean(("1", "5-1-2015", "milk"))
 
@@ -161,6 +177,24 @@ def test_clean_05_item_names_are_normalised():
     assert result.report.normalised_names == ((" Whole  Milk ", "whole milk"),)
 
 
+@pytest.mark.parametrize("name", ["bell\x07", "nul\x00 char", " \x1b[31mred", "milk;bread"])
+def test_item_names_with_a_control_character_or_the_separator_are_quarantined(name: str):
+    result = clean(("1", "05-01-2015", name), ("2", "05-01-2015", "milk"))
+
+    assert records(result.rejected) == [("1", "05-01-2015", name, INVALID_ITEM)]
+    assert result.report.invalid_items == 1
+    assert result.report.rejected_rows == 1
+    assert result.cleaned["item_name"].tolist() == ["milk"]
+    assert result.report.steps[4] == StepRowCount("normalise_item_names", 2, 1)
+
+
+def test_tabs_and_line_breaks_inside_a_name_become_one_space():
+    result = clean(("1", "05-01-2015", "whole\tmilk\r\n"))
+
+    assert result.cleaned["item_name"].tolist() == ["whole milk"]
+    assert result.rejected.empty
+
+
 # --------------------------------------------------------------------------- step 6: duplicates
 
 
@@ -179,6 +213,32 @@ def test_clean_07_rows_duplicated_only_after_normalisation_are_merged():
     result = clean(("1", "05-01-2015", "milk"), ("1", "05-01-2015", " MILK "))
 
     assert records(result.cleaned) == [("1_2015-01-05", 1, "2015-01-05", "milk", 2)]
+
+
+def test_as_many_identical_rows_as_the_largest_quantity_merge_into_one_line():
+    row = ("1", "05-01-2015", "milk")
+
+    result = clean(*[row] * MAX_QUANTITY)
+
+    assert records(result.cleaned) == [("1_2015-01-05", 1, "2015-01-05", "milk", MAX_QUANTITY)]
+
+
+def test_more_identical_rows_than_one_line_may_hold_stop_the_import_naming_the_line():
+    # Every row is valid on its own, so none is quarantined; the merged line cannot be stored.
+    rows = [("7", "05-01-2015", "milk")] * (MAX_QUANTITY + 1) + [("8", "05-01-2015", "jam")]
+
+    with pytest.raises(
+        InvalidInputError,
+        match=r"1,001 rows for member 7, 2015-01-05, 'milk'.*at most 1,000.*Nothing was imported",
+    ):
+        clean(*rows)
+
+
+def test_every_line_over_the_limit_is_counted_in_the_message():
+    rows = [("7", "05-01-2015", "milk"), ("7", "05-01-2015", "jam")] * (MAX_QUANTITY + 1)
+
+    with pytest.raises(InvalidInputError, match=r"'jam', .* \(2 lines are over it\)"):
+        clean(*rows)
 
 
 def test_same_item_on_another_day_or_member_is_not_merged():
@@ -289,6 +349,7 @@ def test_tiny_dirty_fixture_counts(cleaner: DataCleaner, tiny_dirty_csv: Path):
 
     assert report.raw_rows == 24
     assert (report.missing_values, report.invalid_members, report.invalid_dates) == (3, 2, 2)
+    assert report.invalid_items == 0
     assert report.rejected_rows == 7
     assert report.normalised_names == (
         (" Bread ", "bread"),

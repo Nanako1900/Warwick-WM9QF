@@ -67,12 +67,13 @@ def make_line(item_id: int = 1, item_name: str = "milk", quantity: int = 1) -> B
 
 def make_report() -> CleaningReport:
     return CleaningReport(
-        raw_rows=10,
+        raw_rows=11,
         basket_lines=6,
-        steps=(StepRowCount("validate_columns", 10, 10), StepRowCount("merge_duplicates", 7, 6)),
+        steps=(StepRowCount("validate_columns", 11, 11), StepRowCount("merge_duplicates", 7, 6)),
         missing_values=1,
         invalid_members=1,
         invalid_dates=1,
+        invalid_items=1,
         duplicate_groups=1,
         merged_duplicates=1,
         normalised_names=(("UHT-milk", "uht-milk"),),
@@ -137,6 +138,7 @@ def test_basket_line_fields_match_the_view_columns():
 def test_cleaning_report_derived_counts():
     report = make_report()
 
-    assert report.rejected_rows == 3
+    assert report.rejected_rows == 4
     assert report.units == 7
+    assert report.units + report.rejected_rows == report.raw_rows
     assert report.normalised_name_count == 1

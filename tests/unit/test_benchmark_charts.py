@@ -19,7 +19,14 @@ from matplotlib.figure import Figure
 from matplotlib.text import Text
 from matplotlib.transforms import Bbox
 
-from basket_analytics.algorithms.benchmark import GraphBuildTiming, PairRankingTiming, TopKTiming
+from basket_analytics.algorithms.benchmark import (
+    ASCENDING_ORDER,
+    CANDIDATE_ORDERS,
+    RANDOM_ORDER,
+    GraphBuildTiming,
+    PairRankingTiming,
+    TopKTiming,
+)
 from basket_analytics.algorithms.graph import Edge
 from basket_analytics.analytics.benchmark_service import BenchmarkReport, ScaleResult
 from basket_analytics.config import BenchmarkSettings
@@ -37,7 +44,9 @@ SETTINGS = BenchmarkSettings(
 )
 
 
-def scale_result(scale: int, sql_seconds: float, graph_seconds: float) -> ScaleResult:
+def scale_result(
+    scale: int, sql_seconds: float, graph_seconds: float, read_seconds: float = 0.0
+) -> ScaleResult:
     lookup = LookupTiming(
         "member", "1", 6 * scale, 0.001, 0.002, "SEARCH b USING INDEX i", "SCAN b"
     )
@@ -46,6 +55,7 @@ def scale_result(scale: int, sql_seconds: float, graph_seconds: float) -> ScaleR
         baskets=4 * scale,
         lookups=(lookup,),
         sql=PairQueryTiming(11 * scale, 8, (("bread", "milk", 3 * scale),), sql_seconds),
+        read_seconds=read_seconds,
         graph=PairRankingTiming(4 * scale, 8, (Edge("bread", "milk", 3 * scale),), graph_seconds),
         pair_plan="SCAN a; SEARCH b USING PRIMARY KEY (basket_id=?)",
     )
@@ -55,10 +65,12 @@ REPORT = BenchmarkReport(
     settings=SETTINGS,
     graph_build=(GraphBuildTiming(1, 4, 9, 0.010), GraphBuildTiming(2, 8, 18, 0.020)),
     top_k=(
-        TopKTiming(100, 1, 0.001, 0.002, 500, 4_000),
-        TopKTiming(1_000, 1, 0.003, 0.030, 500, 40_000),
+        TopKTiming(RANDOM_ORDER, 100, 1, 0.001, 0.002, 500, 4_000),
+        TopKTiming(RANDOM_ORDER, 1_000, 1, 0.003, 0.030, 500, 40_000),
+        TopKTiming(ASCENDING_ORDER, 100, 1, 0.004, 0.001, 520, 4_000),
+        TopKTiming(ASCENDING_ORDER, 1_000, 1, 0.040, 0.010, 520, 40_000),
     ),
-    scales=(scale_result(1, 0.050, 0.012), scale_result(2, 0.110, 0.025)),
+    scales=(scale_result(1, 0.050, 0.012, 0.030), scale_result(2, 0.110, 0.025, 0.061)),
 )
 EMPTY = BenchmarkReport(SETTINGS, graph_build=(), top_k=(), scales=())
 
@@ -67,9 +79,14 @@ REAL_COUNTS = (100, 1_000, 10_000, 100_000, 1_000_000)
 REAL_SIZED = BenchmarkReport(
     settings=BenchmarkSettings(),
     graph_build=tuple(GraphBuildTiming(s, 14_963 * s, 37_686 * s, 0.010 * s) for s in REAL_SCALES),
-    top_k=tuple(TopKTiming(n, 10, n * 1e-7, n * 4e-7, 500, 100 * n) for n in REAL_COUNTS),
+    top_k=tuple(
+        TopKTiming(order, n, 10, n * 1e-7, n * 4e-7, 500, 100 * n)
+        for order in CANDIDATE_ORDERS
+        for n in REAL_COUNTS
+    ),
     scales=tuple(
-        replace(scale_result(s, 0.020 * s, 0.012 * s), baskets=14_963 * s) for s in REAL_SCALES
+        replace(scale_result(s, 0.020 * s, 0.012 * s, 0.060 * s), baskets=14_963 * s)
+        for s in REAL_SCALES
     ),
 )
 """The magnitudes of the real data: 14,963 baskets at scale 1, k = 10, up to 10^6 candidates."""
@@ -111,7 +128,7 @@ def legend_labels(axes: Axes) -> list[str]:
     return [text.get_text() for text in legend.get_texts()]
 
 
-def test_graph_vs_sql_draws_three_series_against_the_number_of_baskets():
+def test_graph_vs_sql_draws_four_series_against_the_number_of_baskets():
     figure = graph_vs_sql_chart(REPORT)
 
     [axes] = figure.axes
@@ -119,35 +136,57 @@ def test_graph_vs_sql_draws_three_series_against_the_number_of_baskets():
     assert not shows_no_data(figure)
     assert series(axes) == [
         ([4, 8], [0.010, 0.020]),  # building the graph (graph_build)
-        ([4, 8], [0.012, 0.025]),  # building it and ranking the top k pairs (scales[].graph)
+        ([4, 8], [0.012, 0.025]),  # building it from baskets in memory and ranking the top k
+        ([4, 8], [0.030 + 0.012, 0.061 + 0.025]),  # the same after reading the baskets
         ([4, 8], [0.050, 0.110]),  # the SQL self-join Q08 (scales[].sql)
     ]
     lines = axes.get_lines()
-    assert len({line.get_linestyle() for line in lines}) == 3
-    assert len({str(line.get_marker()) for line in lines}) == 3
+    assert len({line.get_linestyle() for line in lines}) == 4
+    assert len({str(line.get_marker()) for line in lines}) == 4
     labels = legend_labels(axes)
     assert labels == [str(line.get_label()) for line in lines]
-    assert "Q08" in labels[2]
+    assert "in memory" in labels[1]
+    assert "read from database" in labels[2]
+    assert "Q08" in labels[3]
 
 
-def test_heap_vs_sort_has_a_time_panel_and_a_memory_panel_on_log_axes():
+def test_heap_vs_sort_draws_each_method_in_each_order_in_a_time_and_a_memory_panel():
     figure = heap_vs_sort_chart(REPORT)
 
     time_axes, memory_axes = figure.axes
     assert_labelled(figure)
     assert not shows_no_data(figure)
-    assert series(time_axes) == [([100, 1_000], [0.001, 0.003]), ([100, 1_000], [0.002, 0.030])]
-    assert series(memory_axes) == [([100, 1_000], [500, 500]), ([100, 1_000], [4_000, 40_000])]
+    counts = [100, 1_000]
+    assert series(time_axes) == [
+        (counts, [0.001, 0.003]),
+        (counts, [0.002, 0.030]),
+        (counts, [0.004, 0.040]),
+        (counts, [0.001, 0.010]),
+    ]
+    assert series(memory_axes) == [
+        (counts, [500, 500]),
+        (counts, [4_000, 40_000]),
+        (counts, [520, 520]),
+        (counts, [4_000, 40_000]),
+    ]
     for axes in figure.axes:
         assert (axes.get_xscale(), axes.get_yscale()) == ("log", "log")
-        assert len({line.get_linestyle() for line in axes.get_lines()}) == 2
-        assert len({str(line.get_marker()) for line in axes.get_lines()}) == 2
-    assert len(legend_labels(time_axes)) == 2
+        assert len({line.get_linestyle() for line in axes.get_lines()}) == 4
+        assert len({str(line.get_marker()) for line in axes.get_lines()}) == 4
+    [legend] = figure.legends  # one legend below both panels, where it covers no line
+    assert [text.get_text() for text in legend.get_texts()] == [
+        "Heap, random order",
+        "Sort, random order",
+        "Heap, ascending order",
+        "Sort, ascending order",
+    ]
 
 
 def test_the_compared_method_is_drawn_in_the_comparison_colour():
-    sql_line = graph_vs_sql_chart(REPORT).axes[0].get_lines()[2]
-    sort_lines = [axes.get_lines()[1] for axes in heap_vs_sort_chart(REPORT).axes]
+    sql_line = graph_vs_sql_chart(REPORT).axes[0].get_lines()[3]
+    sort_lines = [
+        line for axes in heap_vs_sort_chart(REPORT).axes for line in axes.get_lines()[1::2]
+    ]
 
     for line in [sql_line, *sort_lines]:
         assert same_color(line.get_color(), style.COMPARISON_COLOUR)

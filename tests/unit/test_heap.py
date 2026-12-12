@@ -14,6 +14,9 @@ from dataclasses import fields
 import pytest
 
 from basket_analytics.algorithms.benchmark import (
+    ASCENDING_ORDER,
+    CANDIDATE_ORDERS,
+    RANDOM_ORDER,
     GraphBuildTiming,
     PairRankingTiming,
     TopKTiming,
@@ -21,6 +24,7 @@ from basket_analytics.algorithms.benchmark import (
     time_graph_build,
     time_pair_ranking,
     time_top_k,
+    top_k_candidates,
 )
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
 from basket_analytics.algorithms.heap import BoundedMinHeap, RankKey, top_k
@@ -270,6 +274,30 @@ def test_negative_k_is_rejected_by_every_algorithm(graph: CooccurrenceGraph, cal
         call(graph)
 
 
+def test_a_minimum_of_zero_does_not_turn_unbought_triangles_into_triples():
+    # Every pair of a, b, c shares a basket, but no basket holds all three: with a minimum
+    # of 0 the triangle would be reported as a "combination" bought together 0 times.
+    baskets = [["a", "b"], ["b", "c"], ["a", "c"]]
+    graph = CooccurrenceGraph.from_baskets(baskets)
+
+    with pytest.raises(InvalidInputError, match="min_count must be at least 1, got 0"):
+        frequent_triples(graph, baskets, 5, 0)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda g: top_pairs(g, 5, min_weight=0),
+        lambda g: triangle_candidates(g, 0),
+        lambda g: frequent_triples(g, BASKETS, 5, -1),
+    ],
+    ids=["top_pairs", "triangle_candidates", "frequent_triples"],
+)
+def test_a_minimum_below_one_is_rejected_by_every_algorithm(graph: CooccurrenceGraph, call):
+    with pytest.raises(InvalidInputError, match="must be at least 1"):
+        call(graph)
+
+
 # --------------------------------------------------------------------------- benchmark
 
 
@@ -307,6 +335,7 @@ def test_graph_build_timing_rows():
         lambda: time_top_k((10,), k=-1, repeats=1),
         lambda: time_top_k((0,), k=1, repeats=1),
         lambda: time_top_k((10,), k=1, repeats=0),
+        lambda: time_top_k((10,), k=1, repeats=1, orders=("descending",)),
         lambda: time_pair_ranking([["a", "b"]], k=-1, repeats=1),
         lambda: time_pair_ranking([["a", "b"]], k=1, repeats=0),
         lambda: time_graph_build({1: 1}, ["a", "b"], scales=(1,), repeats=1, weights=(1,)),
@@ -376,6 +405,7 @@ def test_top_k_timing_rows():
     rows = time_top_k((100, 1_000), k=10, repeats=1)
 
     assert [field.name for field in fields(TopKTiming)] == [
+        "order",
         "candidates",
         "k",
         "heap_seconds",
@@ -383,10 +413,46 @@ def test_top_k_timing_rows():
         "heap_peak_bytes",
         "sort_peak_bytes",
     ]
-    assert [(row.candidates, row.k) for row in rows] == [(100, 10), (1_000, 10)]
+    assert [(row.order, row.candidates, row.k) for row in rows] == [
+        (RANDOM_ORDER, 100, 10),
+        (RANDOM_ORDER, 1_000, 10),
+        (ASCENDING_ORDER, 100, 10),
+        (ASCENDING_ORDER, 1_000, 10),
+    ]
     assert all(row.heap_seconds >= 0 and row.sort_seconds >= 0 for row in rows)
-    # Sorting copies all n candidates and builds n sort keys; the heap holds only k of them.
-    assert rows[1].sort_peak_bytes > rows[1].heap_peak_bytes > 0
+    # Sorting copies all n candidates and builds n sort keys; the heap holds only k of them,
+    # whatever the order.
+    for row in (rows[1], rows[3]):
+        assert row.sort_peak_bytes > row.heap_peak_bytes > 0
+
+
+def test_the_two_candidate_orders_hold_the_same_candidates():
+    assert CANDIDATE_ORDERS == (RANDOM_ORDER, ASCENDING_ORDER)
+    shuffled = top_k_candidates(1_000, RANDOM_ORDER, seed=4)
+    ascending = top_k_candidates(1_000, ASCENDING_ORDER, seed=4)
+
+    assert sorted(shuffled) == sorted(ascending)
+    assert [score for score, _ in ascending] == sorted(score for score, _ in shuffled)
+    assert ascending != shuffled
+    assert top_k_candidates(1_000, RANDOM_ORDER, seed=4) == shuffled  # repeatable
+
+
+def test_ascending_scores_make_every_candidate_displace_the_heaps_worst_entry():
+    # The worst case of the bounded heap: once it is full, each candidate beats its root.
+    heap: BoundedMinHeap[tuple[float, str]] = BoundedMinHeap(3, lambda candidate: candidate)
+    displaced = 0
+    for candidate in top_k_candidates(50, ASCENDING_ORDER, seed=4):
+        root = heap.peek() if len(heap) == heap.capacity else None
+        heap.offer(candidate)
+        displaced += root is not None and heap.peek() != root
+
+    assert displaced == 50 - 3
+
+
+@pytest.mark.parametrize(("count", "order"), [(0, RANDOM_ORDER), (5, "descending")])
+def test_impossible_candidates_are_refused(count: int, order: str):
+    with pytest.raises(InvalidInputError):
+        top_k_candidates(count, order, seed=1)
 
 
 def test_top_k_timing_leaves_an_existing_memory_trace_running():

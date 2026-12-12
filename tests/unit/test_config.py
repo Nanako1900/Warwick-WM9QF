@@ -5,8 +5,17 @@ from pathlib import Path
 
 import pytest
 
+from basket_analytics.algorithms.validation import MAX_REPETITIONS, MIN_REPETITIONS
 from basket_analytics.config import (
     CONFIG_ENV_VAR,
+    MAX_BENCHMARK_REPEATS,
+    MAX_BENCHMARK_SCALE,
+    MAX_BENCHMARK_TOP_K,
+    MAX_CANDIDATE_COUNT,
+    MAX_MIN_COUNT,
+    MAX_PAGE_SIZE,
+    MAX_SQL_ROW_LIMIT,
+    MAX_TOP_N,
     AppConfig,
     BenchmarkSettings,
     ValidationSettings,
@@ -258,6 +267,129 @@ def test_fractional_timeout_is_accepted(tmp_path: Path):
     assert AppConfig.from_file(write_config(tmp_path, text)).ui.sql_timeout_secs == 0.5
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "+inf", "-nan"])
+def test_a_timeout_that_is_not_a_finite_number_is_rejected(tmp_path: Path, value: str):
+    # TOML allows nan and inf; with nan no statement would ever be stopped.
+    text = replace_line(VALID_CONFIG, "sql_timeout_secs", f"sql_timeout_secs = {value}")
+
+    with pytest.raises(ConfigError, match=r"'ui\.sql_timeout_secs'.*a finite number"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("key", "largest"),
+    [
+        ("default_top_n", MAX_TOP_N),
+        ("min_pair_count", MAX_MIN_COUNT),
+        ("network_min_weight", MAX_MIN_COUNT),
+        ("bfs_min_weight", MAX_MIN_COUNT),
+        ("sql_row_limit", MAX_SQL_ROW_LIMIT),
+    ],
+)
+def test_settings_the_dashboard_shows_in_its_boxes_have_an_upper_bound(
+    tmp_path: Path, key: str, largest: int
+):
+    at_most = replace_line(VALID_CONFIG, key, f"{key} = {largest}")
+    above = replace_line(VALID_CONFIG, key, f"{key} = {largest + 1}")
+
+    AppConfig.from_file(write_config(tmp_path, at_most))
+    with pytest.raises(ConfigError, match=rf"\.{key}'.* from 1 to {largest:,}, got {largest + 1}"):
+        AppConfig.from_file(write_config(tmp_path, above))
+
+
+@pytest.mark.parametrize(
+    ("key", "lowest", "largest"),
+    [("page_size", 1, MAX_PAGE_SIZE), ("shuffles", MIN_REPETITIONS, MAX_REPETITIONS)],
+)
+def test_page_size_and_shuffles_must_lie_in_their_range(
+    tmp_path: Path, key: str, lowest: int, largest: int
+):
+    # A page size of 2**63 made every Browse query fail; fewer than three shuffles, or more
+    # than the null model takes, were refused only when the validation ran.
+    for value in (lowest, largest):
+        AppConfig.from_file(
+            write_config(tmp_path, replace_line(VALID_CONFIG, key, f"{key} = {value}"))
+        )
+    for value in (lowest - 1, largest + 1, 2**63):
+        text = replace_line(VALID_CONFIG, key, f"{key} = {value}")
+        with pytest.raises(
+            ConfigError, match=rf"\.{key}'.* from {lowest:,} to {largest:,}, got {value}$"
+        ):
+            AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("key", "largest", "listed"),
+    [
+        ("scales", MAX_BENCHMARK_SCALE, True),
+        ("candidate_counts", MAX_CANDIDATE_COUNT, True),
+        ("top_k", MAX_BENCHMARK_TOP_K, False),
+        ("repeats", MAX_BENCHMARK_REPEATS, False),
+    ],
+)
+def test_benchmark_settings_have_an_upper_bound(
+    tmp_path: Path, key: str, largest: int, listed: bool
+):
+    def setting(value: int) -> str:
+        return f"[1, {value}]" if listed else str(value)
+
+    at_most = VALID_CONFIG + benchmark_section(**{key: setting(largest)})
+    above = VALID_CONFIG + benchmark_section(**{key: setting(largest + 1)})
+
+    AppConfig.from_file(write_config(tmp_path, at_most))
+    with pytest.raises(ConfigError, match=rf"'benchmark\.{key}'.* from 1 to {largest:,}"):
+        AppConfig.from_file(write_config(tmp_path, above))
+
+
+def test_the_benchmark_defaults_lie_within_the_bounds():
+    defaults = BenchmarkSettings()
+
+    assert max(defaults.scales) <= MAX_BENCHMARK_SCALE
+    assert max(defaults.candidate_counts) <= MAX_CANDIDATE_COUNT
+    assert defaults.top_k <= MAX_BENCHMARK_TOP_K
+    assert defaults.repeats <= MAX_BENCHMARK_REPEATS
+
+
+@pytest.mark.parametrize("value", ["%Q", "%d-%m", "%Y", "%H:%M", "%B %Y", "day"])
+def test_a_date_format_that_cannot_read_a_full_date_is_rejected(tmp_path: Path, value: str):
+    text = replace_line(VALID_CONFIG, "date_format", f'date_format = "{value}"')
+
+    with pytest.raises(ConfigError, match=r"'cleaning\.date_format'.*day, month and year"):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+@pytest.mark.parametrize("value", ["%Y-%m-%d", "%d/%m/%y", "%d %b %Y"])
+def test_other_full_date_formats_are_accepted(tmp_path: Path, value: str):
+    text = replace_line(VALID_CONFIG, "date_format", f'date_format = "{value}"')
+
+    assert AppConfig.from_file(write_config(tmp_path, text)).cleaning.date_format == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['["member", "Date", "itemDescription"]', '["Date", "itemDescription"]', '["Member_number"]'],
+)
+def test_required_columns_must_include_the_three_columns_the_cleaner_reads(
+    tmp_path: Path, value: str
+):
+    text = replace_line(VALID_CONFIG, "required_columns", f"required_columns = {value}")
+
+    with pytest.raises(
+        ConfigError,
+        match=r"'cleaning\.required_columns'.*'Member_number', 'Date' and 'itemDescription'",
+    ):
+        AppConfig.from_file(write_config(tmp_path, text))
+
+
+def test_required_columns_may_name_further_columns_the_file_must_have(tmp_path: Path):
+    value = '["itemDescription", "Date", "Member_number", "store"]'
+    text = replace_line(VALID_CONFIG, "required_columns", f"required_columns = {value}")
+
+    config = AppConfig.from_file(write_config(tmp_path, text))
+
+    assert config.cleaning.required_columns == ("itemDescription", "Date", "Member_number", "store")
+
+
 def test_missing_file_raises_config_error_with_path(tmp_path: Path):
     missing = tmp_path / "nope.toml"
 
@@ -268,6 +400,25 @@ def test_missing_file_raises_config_error_with_path(tmp_path: Path):
 def test_malformed_toml_raises_config_error(tmp_path: Path):
     with pytest.raises(ConfigError, match="not valid TOML"):
         AppConfig.from_file(write_config(tmp_path, "[paths\nraw_csv = "))
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "cp1252"])
+def test_a_file_that_is_not_utf8_is_refused_with_a_message_saying_so(tmp_path: Path, encoding: str):
+    # Windows Notepad saves "Unicode" as UTF-16; an older editor may save "café" in cp1252.
+    path = tmp_path / "config.toml"
+    path.write_bytes(VALID_CONFIG.replace("exports", "café").encode(encoding))
+
+    with pytest.raises(ConfigError, match=r"config\.toml .* must be saved as UTF-8"):
+        AppConfig.from_file(path)
+
+
+@pytest.mark.parametrize("key", ["raw_csv", "database", "log_file"])
+def test_a_path_with_a_nul_character_is_refused_when_the_file_is_read(tmp_path: Path, key: str):
+    # TOML writes the character as \u0000; no file system accepts it in a path.
+    text = VALID_CONFIG.replace(f"{key} ", f'{key} = "a\\u0000b"\n# ', 1)
+
+    with pytest.raises(ConfigError, match=f"'paths.{key}'.*without a NUL character"):
+        AppConfig.from_file(write_config(tmp_path, text))
 
 
 def test_locate_prefers_explicit_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

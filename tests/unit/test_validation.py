@@ -7,6 +7,7 @@ import pytest
 from basket_analytics.exceptions import InvalidInputError
 from basket_analytics.validation import (
     MAX_ITEM_NAME_LENGTH,
+    MAX_QUANTITY,
     SQLITE_MAX_INTEGER,
     InputValidator,
     normalise_item_name,
@@ -72,6 +73,27 @@ def test_quantity_rejects_invalid(validator: InputValidator, raw: str | int):
         validator.validate_quantity(raw)
 
 
+def test_quantity_accepts_the_largest_quantity_of_a_line(validator: InputValidator):
+    assert validator.validate_quantity(MAX_QUANTITY) == MAX_QUANTITY
+    assert validator.validate_quantity(f"{MAX_QUANTITY}") == MAX_QUANTITY
+
+
+@pytest.mark.parametrize(
+    "raw", [MAX_QUANTITY + 1, str(MAX_QUANTITY + 1), SQLITE_MAX_INTEGER, str(SQLITE_MAX_INTEGER)]
+)
+def test_quantity_above_the_largest_quantity_of_a_line_is_refused(
+    validator: InputValidator, raw: str | int
+):
+    with pytest.raises(InvalidInputError, match="Quantity must be a whole number from 1 to 1,000"):
+        validator.validate_quantity(raw)
+
+
+def test_the_largest_quantity_of_a_line_is_far_above_the_real_data_and_small():
+    # The real data hold at most 4 of one item in one basket; every unit of a line becomes a
+    # row the null model shuffles, so the limit must stay small.
+    assert 4 < MAX_QUANTITY <= 1_000
+
+
 @pytest.mark.parametrize(("raw", "expected"), [("5", 5), (1, 1), (167, 167)])
 def test_top_k_accepts_positive_whole_numbers(
     validator: InputValidator, raw: str | int, expected: int
@@ -103,6 +125,16 @@ def test_item_name_is_normalised(validator: InputValidator, raw: str, expected: 
 @pytest.mark.parametrize("raw", ["", "   ", "x" * (MAX_ITEM_NAME_LENGTH + 1)])
 def test_item_name_rejects_invalid(validator: InputValidator, raw: str):
     with pytest.raises(InvalidInputError, match="Item name"):
+        validator.validate_item_name(raw)
+
+
+@pytest.mark.parametrize("raw", ["bell\x07", "nul\x00", "\x1b[31mred", "del\x7f", "a;b", "milk;"])
+def test_item_name_rejects_control_characters_and_the_basket_separator(
+    validator: InputValidator, raw: str
+):
+    # A control character cannot be written to an Excel sheet, and ";" separates the items
+    # of a basket in the AI-ready transaction list.
+    with pytest.raises(InvalidInputError, match=r"control character or ';'"):
         validator.validate_item_name(raw)
 
 

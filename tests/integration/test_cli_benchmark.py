@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from tests.integration.test_cli import ingested_config, read_csv, section, write_config
 
+from basket_analytics.analytics.benchmark_service import BenchmarkService
 from basket_analytics.config import AppConfig
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.queries import QueryLibrary
@@ -31,7 +32,7 @@ TITLES = (
     "Graph construction",
     "Top-k: bounded heap against a full sort",
     "Lookups with and without indexes",
-    "Item pairs: SQL self-join (Q08) against the graph",
+    "Item pairs: SQL self-join (Q08) against reading the baskets and building the graph",
 )
 ALGORITHM_FILES = {
     "benchmark_graph_build.csv",
@@ -58,6 +59,7 @@ PAIR_COLUMNS = [
     "basket_lines",
     "pairs",
     "sql_seconds",
+    "read_seconds",
     "graph_seconds",
     "agrees",
 ]
@@ -110,8 +112,13 @@ def test_benchmark_tables_show_every_scale_and_candidate_count(
     assert graph[0].split() == ["scale", "baskets", "weight_updates", "ms"]
     assert [line.split()[:2] for line in graph[1:]] == [["1", "4"], ["2", "8"]]
     top_k = section(out, TITLES[1])
-    assert top_k[0].split()[:4] == ["candidates", "k", "heap_ms", "sort_ms"]
-    assert [line.split()[:2] for line in top_k[1:]] == [["10", "3"], ["100", "3"]]
+    assert top_k[0].split()[:5] == ["order", "candidates", "k", "heap_ms", "sort_ms"]
+    assert [line.split()[:3] for line in top_k[1:]] == [
+        ["random", "10", "3"],
+        ["random", "100", "3"],
+        ["ascending", "10", "3"],
+        ["ascending", "100", "3"],
+    ]
     lookups = section(out, TITLES[2])
     assert len(lookups) == 1 + 2 * 3
     assert all("2015-01-05 to 2015-02-04" in line for line in lookups[2::3])
@@ -122,6 +129,7 @@ def test_benchmark_tables_show_every_scale_and_candidate_count(
         "basket_lines",
         "pairs",
         "sql_ms",
+        "read_ms",
         "graph_ms",
         "agrees",
     ]
@@ -139,6 +147,7 @@ def test_benchmark_csv_files_hold_every_measurement(
     assert [row[:2] for row in graph[1:]] == [["1", "4"], ["2", "8"]]
     top_k = read_csv(tmp_path / ALGORITHMS / "benchmark_top_k.csv")
     assert top_k[0] == [
+        "order",
         "candidates",
         "k",
         "heap_seconds",
@@ -146,7 +155,9 @@ def test_benchmark_csv_files_hold_every_measurement(
         "heap_peak_bytes",
         "sort_peak_bytes",
     ]
-    assert [row[:2] for row in top_k[1:]] == [["10", "3"], ["100", "3"]]
+    assert [row[:3] for row in top_k[1:]] == [
+        [order, count, "3"] for order in ("random", "ascending") for count in ("10", "100")
+    ]
     lookups = read_csv(tmp_path / SQL / "benchmark_lookups.csv")
     assert lookups[0] == LOOKUP_COLUMNS
     assert [row[:2] for row in lookups[1:]] == [
@@ -184,6 +195,9 @@ def test_benchmark_summary_holds_the_tables_and_the_plans_at_scale_one(
     assert "| scale | baskets | weight_updates | ms |" in markdown
     assert "independent of each other given the basket size" in markdown
     assert "s times as many baskets of each size as the real data" in markdown
+    # Only the first copy has the real members; the others get new member numbers.
+    assert "reuse the real (member, date) keys" not in markdown
+    assert "every further copy gives its baskets new member numbers" in markdown
     assert "times the real basket sizes" not in markdown
     evidence = markdown[markdown.index("## SQL and query plans at scale 1") :]
     # Each lookup with and without its index, then Q08: the exact SQL that was timed, each
@@ -289,6 +303,26 @@ def test_benchmark_with_an_unwritable_evidence_directory_gives_one_line(
     assert err.startswith("Error: Cannot")
     assert len(err.strip().splitlines()) == 1
     assert "Traceback" not in err
+
+
+def test_benchmark_fails_before_timing_anything_when_the_evidence_cannot_be_written(
+    tmp_path: Path,
+    tiny_clean_csv: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = benchmark_config(tmp_path, tiny_clean_csv)
+    (tmp_path / "evidence").mkdir()
+    (tmp_path / "evidence" / "sql").write_text("a file in the way", encoding="utf-8")
+    timed: list[object] = []
+    monkeypatch.setattr(BenchmarkService, "run", lambda *args: timed.append(args))
+
+    exit_code, _, err = run_benchmark(config, capsys)
+
+    assert exit_code == 1
+    assert err.startswith("Error: Cannot write ")
+    assert err.rstrip().endswith("evidence/sql: File exists")
+    assert timed == []
 
 
 def test_benchmark_rejects_an_impossible_setting_in_the_configuration(

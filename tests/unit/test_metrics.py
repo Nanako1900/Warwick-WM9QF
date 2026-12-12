@@ -17,19 +17,24 @@ By lift: eggs and jam tie on 7/6 (both quotients round to the same double) and a
 name, then bread.
 """
 
+from pathlib import Path
+from types import MappingProxyType
+
 import pytest
 
+from basket_analytics.algorithms import metrics
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.algorithms.metrics import (
-    METRIC_NAMES,
+    METRICS,
     ConfidenceMetric,
     CountMetric,
     LiftMetric,
     RankingMetric,
     metric_by_name,
+    metric_names,
 )
 from basket_analytics.algorithms.recommend import recommend
-from basket_analytics.config import RANKING_METRICS
+from basket_analytics.config import AppConfig
 from basket_analytics.exceptions import InvalidInputError, RecordNotFoundError
 from basket_analytics.models import Recommendation
 
@@ -108,8 +113,33 @@ def test_metric_by_name(name: str, metric_type: type[RankingMetric]):
     assert type(metric_by_name(name)) is metric_type
 
 
-def test_metric_names_match_the_configuration_choices():
-    assert METRIC_NAMES == RANKING_METRICS
+def test_the_metric_names_come_from_the_one_registry():
+    assert metric_names() == tuple(METRICS) == ("count", "confidence", "lift")
+
+
+@pytest.fixture
+def with_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register :class:`JaccardMetric` the way a new metric is added: one more registry entry."""
+    monkeypatch.setattr(metrics, "METRICS", MappingProxyType({**METRICS, "jaccard": JaccardMetric}))
+
+
+@pytest.mark.usefixtures("with_jaccard")
+def test_a_registered_metric_is_a_valid_choice_everywhere(
+    tmp_path: Path, project_root: Path, graph: CooccurrenceGraph
+):
+    config = tmp_path / "config.toml"
+    config.write_text(
+        (project_root / "config.toml")
+        .read_text(encoding="utf-8")
+        .replace('default_metric     = "lift"', 'default_metric     = "jaccard"'),
+        encoding="utf-8",
+    )
+
+    assert metric_names() == ("count", "confidence", "lift", "jaccard")
+    assert type(metric_by_name("jaccard")) is JaccardMetric
+    assert AppConfig.from_file(config).analytics.default_metric == "jaccard"
+    # For jam (2 baskets): milk 2 / (2 + 6 - 2) = 1/3, eggs 1 / (2 + 3 - 1) = 1/4.
+    assert ranking(recommend(graph, "jam", 3, metric_by_name("jaccard"))) == ["milk", "eggs"]
 
 
 @pytest.mark.parametrize("name", ["jaccard", "Lift", "", " count"])
@@ -170,6 +200,11 @@ def test_min_pair_count_drops_rare_neighbours(graph: CooccurrenceGraph):
     rows = recommend(graph, "milk", 5, LiftMetric(), min_pair_count=3)
 
     assert ranking(rows) == ["eggs", "bread"]
+
+
+def test_a_min_pair_count_below_one_is_rejected(graph: CooccurrenceGraph):
+    with pytest.raises(InvalidInputError, match="min_pair_count must be at least 1, got 0"):
+        recommend(graph, "milk", 5, LiftMetric(), min_pair_count=0)
 
 
 # --------------------------------------------------------------------------- no recommendations

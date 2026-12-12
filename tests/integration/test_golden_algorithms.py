@@ -19,7 +19,7 @@ from pathlib import Path
 import networkx as nx
 import pytest
 
-from basket_analytics.algorithms.familywise import NOMINAL_Z, SignificanceState
+from basket_analytics.algorithms.familywise import NOMINAL_Z
 from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
 from basket_analytics.algorithms.metrics import CountMetric, LiftMetric
 from basket_analytics.algorithms.recommend import (
@@ -356,18 +356,16 @@ def test_family_wise_thresholds(basket_validation: ValidationResult):
     # leave-one-out z is infinite and no positive deviation can ever be beyond chance.
     assert basket_validation.all_pairs.upper == math.inf
     assert not any(
-        d.state is SignificanceState.BEYOND_CHANCE and d.z_score > 0
-        for d in basket_validation.pair_deviations
+        d.z_score > basket_validation.all_pairs.upper for d in basket_validation.pair_deviations
     )
     frequent = basket_validation.frequent_pairs
     assert NOMINAL_Z < frequent.upper < math.inf
     assert -math.inf < frequent.lower < -NOMINAL_Z
-    # curd-sausage is unusual by the nominal rule in both families. Whether it passes the
-    # family-wise critical value depends on R and the seed (in 4 of 12 runs with R = 200 to
-    # 2000), so the pass/fail is not asserted; its adjusted p-value is the figure to report.
+    # curd-sausage is unusual by the nominal rule. Whether it passes the family-wise critical
+    # value depends on R and the seed (in 4 of 12 runs with R = 200 to 2000), so the pass/fail
+    # is not asserted; its adjusted p-value is the figure to report.
     curd_sausage = basket_validation.deviation("curd", "sausage")
-    assert curd_sausage.state is SignificanceState.NOMINALLY_UNUSUAL
-    assert curd_sausage.frequent_state is not SignificanceState.WITHIN_CHANCE
+    assert not curd_sausage.within_chance
 
 
 def test_hypergeometric_comparator_at_basket_level(

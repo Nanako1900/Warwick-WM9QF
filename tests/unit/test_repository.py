@@ -8,12 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from basket_analytics.exceptions import (
-    InvalidInputError,
-    MissingColumnsError,
-    RecordConflictError,
-    StorageError,
-)
+from basket_analytics.exceptions import InvalidInputError, StorageError
 from basket_analytics.ingestion.cleaner import DataCleaner
 from basket_analytics.ingestion.loader import DataLoader
 from basket_analytics.models import DataVersion, ImportRun, ImportRunInfo
@@ -113,8 +108,11 @@ def test_repo_03_failed_import_leaves_previous_data_untouched(
     broken = tiny_cleaned.copy()
     broken.loc[len(broken) - 1, column] = bad_value
 
-    with pytest.raises(RecordConflictError, match="constraint"):
+    # The cleaner never passes on such a line, so the program is at fault, not the user.
+    with pytest.raises(StorageError, match="constraint") as raised:
         repository.replace_all(broken, run_info(broken))
+
+    assert type(raised.value) is StorageError
 
     assert repository.table_counts() == {**TINY_COUNTS, "import_runs": 1}
     assert stored_lines(tmp_db) == frame_lines(tiny_cleaned)
@@ -125,8 +123,10 @@ def test_run_info_must_match_the_frame(repository: BasketRepository, tiny_cleane
     info = run_info(tiny_cleaned)
     wrong = dataclasses.replace(info, basket_lines=info.basket_lines + 1)
 
-    with pytest.raises(InvalidInputError, match="basket_lines"):
+    with pytest.raises(StorageError, match="basket_lines") as raised:
         repository.replace_all(tiny_cleaned, wrong)
+
+    assert type(raised.value) is StorageError  # the pipeline counts them: a fault of the program
 
     assert repository.table_counts()["import_runs"] == 0
 
@@ -134,8 +134,10 @@ def test_run_info_must_match_the_frame(repository: BasketRepository, tiny_cleane
 def test_frame_without_required_columns_is_rejected(
     repository: BasketRepository, tiny_cleaned: pd.DataFrame
 ):
-    with pytest.raises(MissingColumnsError, match="'quantity'"):
+    with pytest.raises(StorageError, match="'quantity'") as raised:
         repository.replace_all(tiny_cleaned.drop(columns="quantity"), run_info(tiny_cleaned))
+
+    assert type(raised.value) is StorageError  # the cleaner always writes every column
 
 
 def test_repo_04_import_records_one_run(repository: BasketRepository, tiny_cleaned: pd.DataFrame):
@@ -230,6 +232,31 @@ def test_ver_01_item_rename_increases_version(
     assert repository.data_version().data_version == before.data_version + 1
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE baskets SET member_id = 2 WHERE basket_id = 3",
+        "UPDATE baskets SET basket_date = '2015-01-13' WHERE basket_id = 3",
+        "UPDATE members SET member_id = 9 WHERE member_id = 3",  # cascades to baskets
+    ],
+    ids=["basket-to-another-member", "basket-to-another-day", "member-renumbered"],
+)
+def test_ver_01_moving_a_basket_to_another_member_or_day_increases_version(
+    repository: BasketRepository,
+    tmp_db: DatabaseManager,
+    tiny_cleaned: pd.DataFrame,
+    statement: str,
+):
+    # The member-level graph groups baskets by member, so a basket that moves changes it.
+    repository.replace_all(tiny_cleaned, run_info(tiny_cleaned))
+    before = repository.data_version()
+
+    with tmp_db.transaction() as connection:
+        connection.execute(statement)
+
+    assert repository.data_version().data_version == before.data_version + 1
+
+
 def test_reading_a_database_without_schema_raises_storage_error(tmp_path: Path):
     path = tmp_path / "empty.db"
     path.touch()  # an empty file is a valid SQLite database with no tables
@@ -255,7 +282,9 @@ def test_malformed_value_is_rejected_before_writing(
     broken = tiny_cleaned.astype({"quantity": "float64"})
     broken.loc[0, "quantity"] = float("nan")
 
-    with pytest.raises(InvalidInputError, match="malformed"):
+    with pytest.raises(StorageError, match="malformed") as raised:
         repository.replace_all(broken, run_info(tiny_cleaned))
+
+    assert type(raised.value) is StorageError  # the cleaner always writes whole numbers
 
     assert repository.table_counts()["import_runs"] == 0

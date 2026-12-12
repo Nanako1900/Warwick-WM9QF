@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from basket_analytics.algorithms.familywise import FamilyThresholds
+from basket_analytics.algorithms.familywise import AdjustedPValues, FamilyThresholds
 from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
 from basket_analytics.analytics.validation_store import (
@@ -277,12 +277,34 @@ def rewrite(
         (("result", "observed", "max_lift"), "big", "max_lift"),
         (("result", "all_pairs", "maxima"), 5, "maxima"),
         (("result", "pair_deviations"), {}, "pair_deviations"),
-        (("result", "pair_deviations", 0, "state"), "odd", "state"),
+        (("result", "pair_deviations", 0, "z_score"), "high", "z_score"),
         (("result", "pair_deviations", 0, "first"), 7, "first"),
         (("result", "comparator", "tests", 0, "positive"), 1, "positive"),
         (("result", "pair_deviations", 0, "adjusted_p", "negative"), "low", "negative"),
         (("result", "pair_deviations", 0, "adjusted_p"), 0.5, "adjusted_p"),
         (("result",), [], "result"),
+        # A damaged file must not read as a verdict: nan would read as "within chance".
+        (("result", "pair_deviations", 0, "adjusted_p", "positive"), "nan", "positive"),
+        (("result", "pair_deviations", 0, "adjusted_p", "positive"), "inf", "positive"),
+        (("result", "pair_deviations", 0, "adjusted_p", "positive"), 5.0, "positive"),
+        (("result", "pair_deviations", 0, "adjusted_p", "negative"), -1, "negative"),
+        (("result", "pair_deviations", 0, "adjusted_p", "negative"), 0.1, "negative"),  # < 1/6
+        (
+            ("result", "pair_deviations", 0, "frequent_adjusted_p"),
+            {"positive": 0.5, "negative": 0.0},
+            "negative",
+        ),
+        (("result", "pair_deviations", 0, "z_score"), "nan", "z_score"),
+        (("result", "pair_deviations", 0, "shuffled_mean"), "inf", "shuffled_mean"),
+        (("result", "pair_deviations", 0, "shuffled_sd"), -1.0, "shuffled_sd"),
+        (("result", "pair_deviations", 0, "observed"), 0, "observed"),
+        (("result", "repetitions"), 2, "repetitions"),
+        (("result", "min_pair_count"), 0, "min_pair_count"),
+        (("result", "observed", "pairs"), -1, "pairs"),
+        (("result", "observed", "lift_above_one"), -1, "lift_above_one"),
+        (("result", "all_pairs", "min_count"), 0, "min_count"),
+        (("result", "shuffled_significant", 0, "negative"), -1, "negative"),
+        (("result", "comparator", "tests", 0, "together"), -1, "together"),
     ],
 )
 def test_malformed_file_raises_data_load_error(
@@ -297,6 +319,23 @@ def test_malformed_file_raises_data_load_error(
     with pytest.raises(DataLoadError, match=message) as raised:
         store.load(Scope.BASKET)
     assert "validation_basket.json" in str(raised.value)
+
+
+def test_the_extreme_values_a_result_can_hold_still_load(
+    store: ValidationStore, stored: StoredValidation
+):
+    # With R = 5 shuffles an adjusted p-value is (count + 1) / 6: from 1/6 to 1. A z-score is
+    # infinite when the pair's count never varies over the shuffles.
+    pair = ("result", "pair_deviations", 0)
+    rewrite(store, stored, (*pair, "adjusted_p"), {"positive": 1 / 6, "negative": 1.0})
+    loaded = store.load(Scope.BASKET)
+    assert loaded is not None
+    assert loaded.result.pair_deviations[0].adjusted_p == AdjustedPValues(1 / 6, 1.0)
+
+    rewrite(store, stored, (*pair, "z_score"), "-inf")
+    loaded = store.load(Scope.BASKET)
+    assert loaded is not None
+    assert loaded.result.pair_deviations[0].z_score == -math.inf
 
 
 def test_a_file_that_is_not_json_raises_data_load_error(store: ValidationStore):
@@ -316,10 +355,27 @@ def test_an_unreadable_file_raises_data_load_error(store: ValidationStore):
         store.load(Scope.BASKET)
 
 
+def test_a_file_with_the_earlier_pass_fail_states_still_loads(
+    store: ValidationStore, stored: StoredValidation
+):
+    # Files saved before the verdicts came from adjusted p-values alone hold two more fields
+    # for every pair; they are ignored.
+    path = store.save(stored)
+    document: Any = strict_json(path)
+    for deviation in document["result"]["pair_deviations"]:
+        deviation.update(state="nominally unusual", frequent_state=None)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = store.load(Scope.BASKET)
+
+    assert loaded is not None
+    assert loaded.result == stored.result
+
+
 def test_loaded_result_is_usable_for_annotation(store: ValidationStore, stored: StoredValidation):
     store.save(stored)
     loaded = store.load_current(stored.data_version)
 
     assert isinstance(loaded, ValidationResult)
     deviation = loaded.deviation("butter", "milk")
-    assert deviation.state == stored.result.deviation("butter", "milk").state
+    assert deviation == stored.result.deviation("butter", "milk")

@@ -1,16 +1,16 @@
 """Unit tests for the dashboard's input checks and sentences (EXT-4)."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
 from basket_analytics.algorithms.familywise import AdjustedPValues
 from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
-from basket_analytics.analytics.validation_store import SavedState
+from basket_analytics.analytics.validation_store import SavedState, StoredValidation
 from basket_analytics.exceptions import InvalidInputError
-from basket_analytics.models import Basket, BasketFilter, BasketLine, ConsoleResult
+from basket_analytics.models import Basket, BasketFilter, BasketLine, ConsoleResult, DataVersion
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
 from basket_analytics.ui import wording
@@ -177,7 +177,35 @@ def test_reach_guidance_holds_for_any_item_and_any_data():
 
 
 def test_the_legend_gives_the_full_wording_of_the_short_verdicts():
-    assert "borderline (not robust to the number of shuffles)" in wording.ADJUSTED_P_NOTE
+    note = wording.adjusted_p_note(30, Scope.BASKET)
+
+    assert "borderline (not robust to the number of shuffles)" in note
+    assert "not tested" in note
+
+
+def test_the_legend_explains_the_band_near_independence():
+    note = wording.adjusted_p_note(30, Scope.BASKET)
+
+    assert "A lift from 0.9 to 1.1 reads as near independence" in note
+    assert "above 1.1 as above independence and below 0.9 as below independence" in note
+
+
+@pytest.mark.parametrize(("scope", "unit"), [(Scope.BASKET, "baskets"), (Scope.MEMBER, "members")])
+def test_the_legend_says_which_pairs_are_tested_and_why(scope: Scope, unit: str):
+    note = wording.adjusted_p_note(30, scope)
+
+    assert f"Only pairs bought together in at least 30 {unit} are tested" in note
+    assert "vary too little" in note
+    assert "same family" not in note  # one family only: the tested pairs
+
+
+def test_within_chance_is_explained_as_no_evidence_not_as_proof_of_no_association():
+    explanation = wording.VERDICT_EXPLANATION
+
+    assert "no evidence that the two items are bought together more often than chance" in (
+        explanation
+    )
+    assert "no more often than chance" not in explanation
 
 
 def test_every_saved_state_is_explained_and_another_database_is_named():
@@ -198,9 +226,11 @@ def test_empty_reach_names_the_minimum_and_the_scope():
 def test_validation_finding_does_not_claim_an_association_within_chance(
     result: ValidationResult,
 ):
-    finding = wording.validation_finding(result)
+    finding = wording.validation_finding(result, Scope.BASKET)
 
-    assert "no pair is reliably bought together more often than chance" in finding
+    assert "the data give no reliable evidence that any pair is bought together more often" in (
+        finding
+    )
     assert "The strongest, bread and milk (z = 1.79, family-wise adjusted p = 0.5)" in finding
     assert "not enough to claim an association" in finding
 
@@ -213,7 +243,7 @@ def test_validation_finding_for_a_pair_beyond_chance(result: ValidationResult):
         clear if deviation == strongest else deviation for deviation in result.pair_deviations
     )
 
-    finding = wording.validation_finding(replace(result, pair_deviations=deviations))
+    finding = wording.validation_finding(replace(result, pair_deviations=deviations), Scope.BASKET)
 
     assert finding == (
         "Among pairs bought together in at least 2 baskets, bread and milk (z = 1.79, "
@@ -225,8 +255,43 @@ def test_validation_finding_without_frequent_pairs(loaded_db: DatabaseManager):
     service = AlgorithmService(BasketRepository(loaded_db))
     result = service.validate_associations(shuffles=3, seed=1, min_pair_count=30)
 
-    assert wording.validation_finding(result).startswith(
+    assert wording.validation_finding(result, Scope.BASKET).startswith(
         "No pair of items is bought together in at least 30 baskets"
+    )
+
+
+def test_validation_finding_at_member_scope_counts_members(result: ValidationResult):
+    finding = wording.validation_finding(result, Scope.MEMBER)
+
+    assert finding.startswith("Among pairs bought together in at least 2 members,")
+    assert "baskets" not in finding
+
+
+def with_positive_p_values(result: ValidationResult, p_values: list[float]) -> ValidationResult:
+    """The result with these positive adjusted p-values for its frequent pairs, in pair order."""
+    tested = iter(p_values)
+    deviations = tuple(
+        deviation
+        if deviation.frequent_adjusted_p is None
+        else replace(deviation, frequent_adjusted_p=AdjustedPValues(next(tested), 1.0))
+        for deviation in result.pair_deviations
+    )
+    return replace(result, pair_deviations=deviations)
+
+
+def test_stored_validation_details_count_the_verdicts_the_table_shows(result: ValidationResult):
+    # tiny_clean.csv has three pairs in at least 2 baskets: bread-butter, bread-milk, butter-milk.
+    counted = with_positive_p_values(result, [0.004, 0.05, 0.5])
+    stored = StoredValidation(
+        counted, Scope.BASKET, DataVersion("x", 1), datetime(2026, 12, 12, 9, 30, tzinfo=UTC)
+    )
+
+    details = wording.stored_validation_details(stored)
+
+    assert details == (
+        "Computed 2026-12-12 09:30 UTC with 5 shuffles (seed 3); frequent pairs share at least "
+        "2 baskets. Verdicts of the 3 pairs tested: 1 beyond chance, 1 borderline, 1 within "
+        "chance."
     )
 
 

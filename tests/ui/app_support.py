@@ -35,11 +35,11 @@ required_columns = ["Member_number", "Date", "itemDescription"]
 date_format      = "%d-%m-%Y"
 
 [analytics]
-default_top_n      = 10
+default_top_n      = {default_top_n}
 default_metric     = "lift"
-min_pair_count     = 1
-network_min_weight = 1
-bfs_min_weight     = 1
+min_pair_count     = {min_count}
+network_min_weight = {min_count}
+bfs_min_weight     = {min_count}
 
 [validation]
 shuffles       = 5
@@ -48,14 +48,29 @@ pair_threshold = 2
 
 [ui]
 page_size         = {page_size}
-sql_row_limit     = 3
+sql_row_limit     = {sql_row_limit}
 sql_timeout_secs  = 2
 """
 
 
-def write_config(directory: Path, raw_csv: Path, page_size: int = 50) -> Path:
+def write_config(
+    directory: Path,
+    raw_csv: Path,
+    page_size: int = 50,
+    *,
+    default_top_n: int = 10,
+    min_count: int = 1,
+    sql_row_limit: int = 3,
+) -> Path:
+    """Write the test configuration; ``min_count`` is used for all three minimums."""
     path = directory / "config.toml"
-    text = CONFIG_TEMPLATE.format(raw_csv=raw_csv.as_posix(), page_size=page_size)
+    text = CONFIG_TEMPLATE.format(
+        raw_csv=raw_csv.as_posix(),
+        page_size=page_size,
+        default_top_n=default_top_n,
+        min_count=min_count,
+        sql_row_limit=sql_row_limit,
+    )
     path.write_text(text, encoding="utf-8")
     return path
 

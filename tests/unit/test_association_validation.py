@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import pytest
 
-from basket_analytics.algorithms.familywise import AdjustedPValues, SignificanceState
+from basket_analytics.algorithms.familywise import AdjustedPValues
 from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.algorithms.significance import (
     benjamini_hochberg,
@@ -26,6 +26,10 @@ from basket_analytics.algorithms.validation import (
     COMPOSITION_NAMES,
     INDICATOR_NAMES,
     LOWER_PERCENTILE,
+    MAX_REPETITIONS,
+    MAX_SHUFFLED_ROWS,
+    MAX_TOTAL_SHUFFLED_ROWS,
+    MIN_REPETITIONS,
     UPPER_PERCENTILE,
     Z_THRESHOLD,
     AssociationValidator,
@@ -142,6 +146,9 @@ def test_impossible_counts_are_rejected(successes: int, draws: int, population: 
         ([0.045, 0.012, 0.04], [True, True, True]),
         # Nothing at or below 0.05 / 2.
         ([0.2, 0.03], [False, False]),
+        # A p-value equal to its threshold is selected: rank 1 of 2 against 1 / 2 * 0.05,
+        # written as the procedure computes it so that the two are the same number.
+        ([1 / 2 * 0.05, 0.9], [True, False]),
         ([], []),
     ],
 )
@@ -277,9 +284,7 @@ def test_z_score_below_a_constant_null_is_minus_infinity():
 def test_pair_within_chance_uses_the_threshold(z: float, within: bool):
     assert Z_THRESHOLD == 2.0
     p_values = AdjustedPValues(1.0, 1.0)
-    deviation = PairDeviation(
-        "a", "b", 3, 2.0, 1.0, z, SignificanceState.WITHIN_CHANCE, None, p_values, None
-    )
+    deviation = PairDeviation("a", "b", 3, 2.0, 1.0, z, p_values, None)
 
     assert deviation.within_chance is within
 
@@ -300,6 +305,49 @@ def test_pair_within_chance_uses_the_threshold(z: float, within: bool):
 def test_invalid_settings_are_rejected(create: Callable[[], AssociationValidator]):
     with pytest.raises(InvalidInputError):
         create()
+
+
+def test_more_rows_than_can_be_shuffled_are_refused_before_any_work():
+    rows = [("b1", "milk")] * (MAX_SHUFFLED_ROWS + 1)  # one tuple, many references: cheap
+
+    with pytest.raises(InvalidInputError, match=r"500,001 raw rows .* at most 500,000"):
+        AssociationValidator(repetitions=3).validate(rows)
+
+
+def test_the_row_limit_leaves_room_for_many_times_the_real_data():
+    real_raw_rows = 38_765
+
+    assert 10 * real_raw_rows <= MAX_SHUFFLED_ROWS
+
+
+@pytest.mark.parametrize("repetitions", [MIN_REPETITIONS - 1, MAX_REPETITIONS + 1])
+def test_a_number_of_shuffles_outside_the_range_is_refused(repetitions: int):
+    with pytest.raises(
+        InvalidInputError,
+        match=rf"from {MIN_REPETITIONS} to {MAX_REPETITIONS:,} shuffles, got {repetitions:,}",
+    ):
+        AssociationValidator(repetitions=repetitions)
+
+
+def test_more_rows_shuffled_in_all_than_the_limit_are_refused_before_any_work():
+    rows_allowed = MAX_TOTAL_SHUFFLED_ROWS // MAX_REPETITIONS
+    rows = [("b1", "milk")] * (rows_allowed + 1)  # one tuple, many references: cheap
+
+    with pytest.raises(
+        InvalidInputError,
+        match=rf"{rows_allowed + 1:,} raw rows .* {MAX_REPETITIONS:,} shuffles .* "
+        rf"at most {MAX_TOTAL_SHUFFLED_ROWS:,}, .* "
+        rf"at most {MAX_TOTAL_SHUFFLED_ROWS // (rows_allowed + 1):,} shuffles",
+    ):
+        AssociationValidator(repetitions=MAX_REPETITIONS).validate(rows)
+
+
+def test_the_limits_admit_the_most_shuffles_on_the_real_data():
+    # 2026-12-12, real data: 1,000 shuffles take about 30 s by basket and 50 s by member.
+    real_raw_rows = 38_765
+
+    assert MAX_REPETITIONS * real_raw_rows <= MAX_TOTAL_SHUFFLED_ROWS
+    assert MAX_TOTAL_SHUFFLED_ROWS // MAX_SHUFFLED_ROWS >= 100  # large data still validate
 
 
 def test_result_matches_an_independent_replay_of_the_shuffles():
@@ -396,4 +444,6 @@ def test_random_data_flag_about_five_percent_of_pairs():
 
     flagged = sum(not deviation.within_chance for deviation in result.pair_deviations)
     assert len(result.pair_deviations) == 66  # C(12, 2): every pair meets in some basket
-    assert flagged / len(result.pair_deviations) <= 0.15
+    # About 5% of pairs pass |z| >= 2 by chance (4 of the 66 here): some, but not many. A
+    # z-score that never reached the threshold would flag none.
+    assert 0 < flagged / len(result.pair_deviations) <= 0.15

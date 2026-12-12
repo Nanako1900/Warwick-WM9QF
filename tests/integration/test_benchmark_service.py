@@ -26,7 +26,12 @@ def test_every_experiment_runs_at_every_scale(loaded_db: DatabaseManager):
 
     assert report.settings == SMALL
     assert [(row.scale, row.baskets) for row in report.graph_build] == [(1, 4), (2, 8)]
-    assert [(row.candidates, row.k) for row in report.top_k] == [(10, 3), (100, 3)]
+    assert [(row.order, row.candidates, row.k) for row in report.top_k] == [
+        ("random", 10, 3),
+        ("random", 100, 3),
+        ("ascending", 10, 3),
+        ("ascending", 100, 3),
+    ]
     assert [(row.scale, row.baskets) for row in report.scales] == [(1, 4), (2, 8)]
     for row in report.scales:
         assert tuple(timing.lookup for timing in row.lookups) == LOOKUPS
@@ -42,6 +47,13 @@ def test_the_graph_and_the_self_join_agree_at_every_scale(loaded_db: DatabaseMan
         assert row.agrees
     # One line per distinct item: (1 + 3 + 3 + 4) lines per copy of the data.
     assert [row.sql.basket_lines for row in report.scales] == [11, 22]
+
+
+def test_reading_the_baskets_from_each_database_is_timed(loaded_db: DatabaseManager):
+    report = BenchmarkService(BasketRepository(loaded_db), SMALL).run()
+
+    # The graph's own time starts from baskets in memory; reading them is timed apart.
+    assert all(row.read_seconds > 0 for row in report.scales)
 
 
 def test_synthetic_baskets_keep_the_real_members_and_dates(loaded_db: DatabaseManager):

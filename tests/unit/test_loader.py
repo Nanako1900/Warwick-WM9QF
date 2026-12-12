@@ -61,6 +61,29 @@ def test_load_03_missing_column_is_named(loader: DataLoader, missing_column_csv:
     assert "missing_column.csv" in str(caught.value)
 
 
+@pytest.mark.parametrize("separator", [";", "\t"])
+def test_a_file_with_another_separator_is_told_to_be_comma_separated(
+    loader: DataLoader, tmp_path: Path, separator: str
+):
+    # Spreadsheet programs set to a European locale save CSV files with semicolons.
+    header = separator.join(REQUIRED_COLUMNS)
+    path = write_csv(tmp_path, f"{header}\n1808{separator}21-07-2015{separator}milk\n")
+
+    with pytest.raises(MissingColumnsError, match="must be comma-separated") as raised:
+        loader.load(path)
+
+    assert raised.value.missing == REQUIRED_COLUMNS
+
+
+def test_a_comma_separated_file_missing_one_column_gets_no_separator_hint(
+    loader: DataLoader, missing_column_csv: Path
+):
+    with pytest.raises(MissingColumnsError) as raised:
+        loader.load(missing_column_csv)
+
+    assert "comma-separated" not in str(raised.value)
+
+
 def test_load_03_configured_required_columns_are_checked(tiny_clean_csv: Path):
     loader = DataLoader(required_columns=("Member_number", "Date", "itemDescription", "Store"))
 

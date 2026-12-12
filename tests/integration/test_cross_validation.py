@@ -10,8 +10,9 @@ the real data is strong evidence that both are right.
 - FR-5.10: three-item combinations equal Q13.
 - FR-4.15: the member-level graph equals Q14.
 
-Both sides order ties by item name; item identifiers are assigned in name order on import, so
-the SQL pairs (ordered by identifier) are also in name order.
+Both sides name the items of a pair or triple in name order and order ties by those names;
+``test_cross_validation_after_edits.py`` checks that this still holds after items are added
+and renamed, when identifiers no longer follow the names.
 """
 
 import pytest

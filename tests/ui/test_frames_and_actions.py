@@ -63,14 +63,62 @@ def test_recommendation_frame_without_and_with_validation(repository: BasketRepo
     ]
     assert plain["verdict"].tolist() == [frames.NOT_VALIDATED] * 4
     assert plain["z_score"].isna().all()
-    assert annotated["adjusted_p"].tolist() == [row.adjusted_p for row in rows]
-    assert annotated["verdict"].tolist() == ["within chance"] * 4
+    # bread 3 and butter 2 are tested (threshold 2); eggs and jam share 1 basket with milk.
+    assert annotated["item"].tolist() == ["bread", "butter", "eggs", "jam"]
+    assert annotated["adjusted_p"].tolist()[:2] == [row.adjusted_p for row in rows[:2]]
+    assert annotated["adjusted_p"][2:].isna().all()
+    assert annotated["z_score"].notna().all()
+    assert annotated["verdict"].tolist() == ["within chance"] * 2 + [frames.NOT_TESTED] * 2
 
 
-def test_lift_reading_at_and_above_independence():
-    assert frames.lift_reading(1.0001) == frames.ABOVE_INDEPENDENCE
-    assert frames.lift_reading(1.0) == frames.AT_OR_BELOW_INDEPENDENCE
-    assert frames.lift_reading(0.77) == frames.AT_OR_BELOW_INDEPENDENCE
+def test_an_untested_pair_is_labelled_apart_from_a_missing_validation(
+    repository: BasketRepository,
+):
+    service = AlgorithmService(repository)
+    service.validate_associations(shuffles=5, seed=3, scope=Scope.MEMBER, min_pair_count=3)
+    rows = service.recommend("milk", 4, "count", scope=Scope.MEMBER)
+
+    verdicts = frames.recommendation_frame(rows, Scope.MEMBER)["verdict"].tolist()
+
+    assert verdicts == [frames.NOT_TESTED] * 4  # milk shares at most 2 members with any item
+    assert frames.NOT_TESTED == "not tested"
+    assert frames.NOT_TESTED != frames.NOT_VALIDATED
+
+
+def test_the_untested_label_is_no_wider_than_the_other_verdicts():
+    # The verdict column is sized by its longest text, and the widest recommendation tables
+    # (long item names, k = 50) only just fit the page at 1440 px with the other verdicts.
+    longest = max(
+        len(frames.NOT_VALIDATED), *(len(frames.verdict_label(v)) for v in AdjustedPVerdict)
+    )
+
+    assert len(frames.NOT_TESTED) <= longest
+
+
+@pytest.mark.parametrize(
+    ("lift", "reading"),
+    [
+        (1.0001, frames.NEAR_INDEPENDENCE),
+        (1.0, frames.NEAR_INDEPENDENCE),
+        (frames.NEAR_INDEPENDENCE_HIGH, frames.NEAR_INDEPENDENCE),
+        (1.1001, frames.ABOVE_INDEPENDENCE),
+        (1.45, frames.ABOVE_INDEPENDENCE),
+        (frames.NEAR_INDEPENDENCE_LOW, frames.NEAR_INDEPENDENCE),
+        (0.8999, frames.BELOW_INDEPENDENCE),
+        (0.77, frames.BELOW_INDEPENDENCE),
+    ],
+)
+def test_lift_reading_has_a_band_near_independence(lift: float, reading: str):
+    assert (frames.NEAR_INDEPENDENCE_LOW, frames.NEAR_INDEPENDENCE_HIGH) == (0.9, 1.1)
+    assert frames.lift_reading(lift) == reading
+
+
+def test_the_lift_readings_do_not_widen_their_column():
+    # The widest recommendation table only just fits the page at 1440 px with the earlier
+    # longest reading, "not above independence".
+    readings = (frames.ABOVE_INDEPENDENCE, frames.NEAR_INDEPENDENCE, frames.BELOW_INDEPENDENCE)
+
+    assert max(len(reading) for reading in readings) <= len("not above independence")
 
 
 def test_member_scope_names_the_count_column_after_members():
@@ -122,6 +170,7 @@ def test_import_and_cleaning_tables():
         missing_values=0,
         invalid_members=0,
         invalid_dates=0,
+        invalid_items=0,
         duplicate_groups=1,
         merged_duplicates=1,
         normalised_names=((" Bread ", "bread"),),
@@ -142,9 +191,9 @@ def test_import_and_cleaning_tables():
         "merged_duplicates",
         "basket_lines",
     ]
-    assert (
-        dict(zip(summary["figure"], summary["value"], strict=True))["Units (sum of quantity)"] == 12
-    )
+    figures = dict(zip(summary["figure"], summary["value"], strict=True))
+    assert figures["Units (sum of quantity)"] == 12
+    assert figures["Rejected: invalid item name"] == 0
     assert frames.cleaning_steps_frame(report).values.tolist() == [["merge duplicates", 12, 11]]
     assert frames.quantity_frame(report).values.tolist() == [[1, 10], [2, 1]]
     # Quoted as on the command line, so leading and trailing spaces can be seen.
@@ -222,6 +271,47 @@ def test_text_columns_are_given_a_width_that_fits_their_longest_text():
     widths = frames.text_column_widths(table)
 
     assert widths == {"lift_reading": 22 * 8 + 24, "verdict": 13 * 8 + 24, "detail": 500}
+
+
+def test_the_activity_log_fits_the_page_by_cutting_params_and_detail():
+    # At 1440 px the filter of a Browse export, in params, pushed result to the edge of the
+    # page (only "s" of "success" showed) and detail out of view.
+    records = [
+        ActivityRecord(
+            "2026-12-12 04:46:07,610",
+            "INFO",
+            "export_filtered_csv",
+            "filter=BasketFilter(member_id=4572, item_contains='milk', date_from=datetime.date("
+            "2015, 8, 1), date_to=datetime.date(2015, 10, 31), year=None, month=None, "
+            "min_size=None, max_size=None, min_item_baskets=None)",
+            "success",
+            "Exported 4 lines to exports/filtered_basket_lines.csv.",
+        ),
+        ActivityRecord("2026-12-12 04:50:10,575", "WARNING", "add_line", "-", "failure", "x" * 200),
+    ]
+    table = frames.records_frame(records)
+    kept = ["timestamp", "level", "operation", "result"]
+
+    natural = frames.text_column_widths(table)
+    widths = frames.text_column_widths(table, frames.RECORD_FITTED_COLUMNS)
+
+    assert list(table.columns) == [*kept, "params", "detail"]
+    assert sum(widths.values()) <= frames.PAGE_WIDTH_PX < sum(natural.values())
+    assert {name: widths[name] for name in kept} == {name: natural[name] for name in kept}
+    assert widths["params"] < natural["params"]
+    assert widths["detail"] < natural["detail"]
+
+
+def test_fitted_columns_share_what_the_others_leave_but_keep_their_header():
+    short = pd.DataFrame({"fixed": ["f" * 50], "params": ["-"], "detail": ["d" * 100]})
+    crowded = pd.DataFrame({"a": ["a" * 100], "b": ["b" * 100], "params": ["p" * 100]})
+
+    widths = frames.text_column_widths(short, ("params", "detail"))
+    crowded_widths = frames.text_column_widths(crowded, ("params",))
+
+    # params needs only its header, so detail gets the rest of the page.
+    assert widths == {"fixed": 424, "params": 72, "detail": frames.PAGE_WIDTH_PX - 424 - 72}
+    assert crowded_widths["params"] == len("params") * 8 + 24
 
 
 def test_verdicts_are_short_in_the_table():

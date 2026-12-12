@@ -5,6 +5,7 @@ queries, query plans and the connection life cycle. Statements that must be refu
 ``test_console_refusals.py``.
 """
 
+import math
 import sqlite3
 import time
 from collections.abc import Callable
@@ -281,3 +282,12 @@ def test_limits_must_be_positive(
 ):
     with pytest.raises(InvalidInputError, match=message):
         SqlConsole(loaded_db, row_limit=row_limit, timeout_secs=timeout_secs)
+
+
+@pytest.mark.parametrize("timeout_secs", [math.nan, math.inf])
+def test_a_time_limit_that_is_not_a_finite_number_is_refused(
+    loaded_db: DatabaseManager, timeout_secs: float
+):
+    # With nan the deadline comparison is always false, so no statement would ever stop.
+    with pytest.raises(InvalidInputError, match="timeout_secs must be a finite number"):
+        SqlConsole(loaded_db, row_limit=ROW_LIMIT, timeout_secs=timeout_secs)

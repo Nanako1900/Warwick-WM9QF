@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from openpyxl import load_workbook
 
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.exceptions import ExportError, InvalidInputError
@@ -20,6 +21,7 @@ from basket_analytics.export.exporters import (
     ai_ready_tables,
     excel_sheet_names,
     export_ai_ready,
+    prepare_directory,
 )
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
@@ -190,6 +192,110 @@ def test_writing_onto_a_directory_raises_export_error(
 
     with pytest.raises(ExportError, match="occupied"):
         exporter.export({"items": items}, target)
+
+    assert list(tmp_path.iterdir()) == [target]  # no temporary file left beside it
+
+
+def test_a_value_excel_cannot_store_raises_export_error_naming_the_file(tmp_path: Path):
+    # openpyxl refuses control characters such as the bell character in a cell.
+    table = pd.DataFrame({"item": ["milk", "bell\x07"]})
+
+    with pytest.raises(ExportError, match=r"Cannot write .*report\.xlsx: ") as raised:
+        ExcelExporter().export({"top items": table}, tmp_path / "report.xlsx")
+
+    message = str(raised.value)
+    assert message.endswith(
+        "row 3 of column 'item' on sheet 'top items' holds a control character (U+0007), "
+        "which an Excel sheet cannot store."
+    )
+    assert "\x07" not in message
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_control_character_in_a_column_name_is_described_not_repeated(tmp_path: Path):
+    table = pd.DataFrame({"esc\x1b": [1]})
+
+    with pytest.raises(ExportError, match=r"the heading of column 'esc\\x1b' on sheet 'items'"):
+        ExcelExporter().export({"items": table}, tmp_path / "report.xlsx")
+
+
+def previous_export(exporter: ReportExporter, items: pd.DataFrame, target: Path) -> bytes:
+    """Export ``items`` to ``target`` and return the file's content."""
+    exporter.export({"items": items}, target)
+    return target.read_bytes()
+
+
+def fail_after_writing_part(*args: object, **_kwargs: object) -> None:
+    """A write that leaves part of a file behind, then fails as a full disk would."""
+    target = next(arg for arg in args if isinstance(arg, (Path, pd.ExcelWriter)))
+    if isinstance(target, Path):
+        target.write_text("member_id,ba", encoding="utf-8")
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize(
+    ("exporter", "name", "method"),
+    [(CsvExporter(), "table.csv", "to_csv"), (ExcelExporter(), "report.xlsx", "to_excel")],
+)
+def test_a_failed_export_keeps_the_previous_file_and_leaves_nothing_else(
+    exporter: ReportExporter,
+    name: str,
+    method: str,
+    items: pd.DataFrame,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    target = tmp_path / name
+    before = previous_export(exporter, items, target)
+    monkeypatch.setattr(pd.DataFrame, method, fail_after_writing_part)
+
+    with pytest.raises(ExportError, match=r"Cannot write .*: No space left on device"):
+        exporter.export({"items": items.head(1)}, target)
+
+    assert target.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_a_value_excel_cannot_store_keeps_the_previous_workbook(
+    items: pd.DataFrame, tmp_path: Path
+):
+    target = tmp_path / "report.xlsx"
+    before = previous_export(ExcelExporter(), items, target)
+
+    with pytest.raises(ExportError, match="control character"):
+        ExcelExporter().export({"items": pd.DataFrame({"item": ["bell\x07"]})}, target)
+
+    assert target.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("name", ['=hyperlink("http://x","y")', "=1+1", "+cmd", "-2", "@sum(a1)"])
+def test_text_that_looks_like_a_formula_is_stored_as_text(name: str, tmp_path: Path):
+    # An item name may begin with "="; openpyxl would store it as a formula.
+    table = pd.DataFrame({"item": [name, "milk"], "baskets": [3, 4]})
+
+    [written] = ExcelExporter().export({"items": table}, tmp_path / "report.xlsx")
+
+    cell = load_workbook(written)["items"]["A2"]
+    assert (cell.value, cell.data_type, cell.quotePrefix) == (name, "s", True)
+    plain = load_workbook(written)["items"]["A3"]
+    assert (plain.value, plain.data_type, plain.quotePrefix) == ("milk", "s", False)
+
+
+def test_prepare_directory_creates_it_and_leaves_it_empty(tmp_path: Path):
+    directory = tmp_path / "evidence" / "algorithms"
+
+    assert prepare_directory(directory) == directory
+    assert directory.is_dir()
+    assert list(directory.iterdir()) == []
+
+
+def test_prepare_directory_fails_at_once_when_a_file_is_in_the_way(tmp_path: Path):
+    blocker = tmp_path / "evidence"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    with pytest.raises(ExportError, match=r"Cannot write .*evidence"):
+        prepare_directory(blocker / "algorithms")
 
 
 @pytest.mark.parametrize("exporter", [CsvExporter(), ExcelExporter()])

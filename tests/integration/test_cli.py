@@ -10,7 +10,9 @@ import pytest
 
 from basket_analytics.config import CONFIG_ENV_VAR, AppConfig
 from basket_analytics.pipeline import IngestionPipeline
+from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.queries import QueryLibrary
+from basket_analytics.storage.repository import BasketRepository
 from basket_analytics.ui import cli_queries
 from basket_analytics.ui.cli import SUBCOMMANDS, main
 from basket_analytics.ui.cli_ingest import format_ingest_report
@@ -174,6 +176,68 @@ def test_domain_error_gives_one_line_and_failure_code(
     log = (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
     assert "result=failure" in log
     assert "Traceback" in log
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "key"),
+    [
+        ('date_format      = "%d-%m-%Y"', 'date_format      = "%Q"', "cleaning.date_format"),
+        ('"Member_number", "Date"', '"member", "Date"', "cleaning.required_columns"),
+        ("sql_timeout_secs  = 2", "sql_timeout_secs  = nan", "ui.sql_timeout_secs"),
+        ('"exports"', '"ex\\u0000ports"', "paths.export_dir"),
+    ],
+)
+def test_settings_that_would_break_a_command_are_refused_in_one_line(
+    tmp_path: Path,
+    tiny_clean_csv: Path,
+    capsys: pytest.CaptureFixture[str],
+    old: str,
+    new: str,
+    key: str,
+):
+    config = write_config(tmp_path, tiny_clean_csv)
+    config.write_text(config.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    exit_code = main(["--config", str(config), "ingest"])
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert err.startswith(f"Error: Setting '{key}' in ")
+    assert len(err.strip().splitlines()) == 1
+    assert not (tmp_path / "data/processed/basket.db").exists()
+
+
+def test_a_configuration_saved_as_utf16_is_refused_in_one_line(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = write_config(tmp_path, tiny_clean_csv)
+    config.write_bytes(config.read_text(encoding="utf-8").encode("utf-16"))
+
+    exit_code = main(["--config", str(config), "ingest"])
+
+    err = capsys.readouterr().err
+    assert exit_code == 1
+    assert err.startswith("Error: Configuration file ")
+    assert "must be saved as UTF-8" in err
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_an_item_name_with_a_control_character_is_quarantined_on_import(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    source = tmp_path / "bell.csv"
+    source.write_text(
+        "Member_number,Date,itemDescription\n1,05-01-2015,milk\n1,05-01-2015,bell\x07\n",
+        encoding="utf-8",
+    )
+
+    exit_code = main(["--config", str(write_config(tmp_path, source)), "ingest"])
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert re.search(r"Rejected: invalid_item +1", out)
+    rejected = read_csv(tmp_path / "data/processed/rejected_rows.csv")
+    assert rejected[1:] == [["1", "05-01-2015", "bell\x07", "invalid_item"]]
 
 
 def test_missing_config_file_is_reported_without_traceback(
@@ -352,7 +416,10 @@ def test_reading_before_any_import_says_no_data_yet(
     assert "Traceback" not in err
     assert not (tmp_path / "data").exists()
     assert not (tmp_path / "evidence").exists()
-    assert "result=failure" in (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+    log = (tmp_path / "logs/activity.log").read_text(encoding="utf-8")
+    assert f"| WARNING | operation={command}" in log  # a user's mistake, not a failure
+    assert "result=failure" in log
+    assert "Traceback" not in log
 
 
 # --------------------------------------------------------------------------- summary
@@ -382,6 +449,37 @@ def test_cli_02_summary_prints_overview_and_rankings(
         ["2", "1", "4"],
         ["3", "1", "1"],
     ]
+
+
+def test_summary_of_an_emptied_database_shows_a_dash_for_the_dates(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    repository = BasketRepository(DatabaseManager(AppConfig.from_file(config).paths.database))
+    for basket_id in (1, 2, 3, 4):
+        repository.delete_basket(basket_id)
+    capsys.readouterr()
+
+    main(["--config", str(config), "summary"])
+
+    overview = section(capsys.readouterr().out, "Dataset overview")
+    assert "  First basket date  -" in overview
+    assert "  Last basket date   -" in overview
+    assert "NULL" not in "\n".join(overview)
+
+
+def test_queries_print_a_dash_where_sql_gives_no_value(
+    tmp_path: Path, tiny_clean_csv: Path, capsys: pytest.CaptureFixture[str]
+):
+    config = ingested_config(tmp_path, tiny_clean_csv)
+    capsys.readouterr()
+
+    main(["--config", str(config), "queries"])
+
+    out = capsys.readouterr().out
+    assert "NULL" not in out.replace("NOT NULL", "")
+    markdown = (tmp_path / "evidence/sql/named_queries.md").read_text(encoding="utf-8")
+    assert "| 2015-01 | 3 | - |" in markdown  # Q05: the first month has no change
 
 
 def test_summary_tables_are_aligned(

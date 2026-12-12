@@ -4,14 +4,23 @@ Data: ``tiny_clean.csv`` (tests/fixtures/README.md). Q05 counts 3 baskets in Jan
 1 in July, so its first ``change`` is NULL and its second is -2.
 """
 
+import json
 from collections.abc import Callable, Iterable
 from typing import Any
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from basket_analytics.ui import frames
+
 OpenPage = Callable[[str], AppTest]
 FINDING_START = "Among pairs bought together in at least"
+EXPORT_FILTERS = {
+    "browse_member": "1",
+    "browse_item": "milk",
+    "browse_from": "2015-01-01",
+    "browse_to": "2015-12-31",
+}
 
 
 def texts(elements: Iterable[Any]) -> list[str]:
@@ -78,3 +87,24 @@ def test_recent_imports_are_two_narrow_tables(open_page: OpenPage):
     columns = [list(frame.value.columns) for frame in app.dataframe]
     assert ["run_id", "imported_at_utc", "source_file", "source_md5"] in columns
     assert ["run_id", "raw_rows", "rejected_rows", "merged_duplicates", "basket_lines"] in columns
+
+
+@pytest.mark.usefixtures("loaded")
+def test_the_activity_log_keeps_result_on_the_page_after_a_filtered_export(
+    open_page: OpenPage,
+):
+    browse = open_page("web_pages/browse.py")
+    for key, value in EXPORT_FILTERS.items():
+        browse.text_input(key=key).input(value)
+    browse.button(key="browse_apply").click().run()
+    browse.button(key="export_filtered").click().run()
+
+    app = open_page("web_pages/activity_log.py")
+
+    table = app.dataframe[0]
+    settings = json.loads(table.proto.columns).items()
+    widths = {name: setting["width"] for name, setting in settings if "width" in setting}
+    assert table.value["operation"].iloc[0] == "export_filtered_csv"
+    assert set(widths) == set(table.value.columns)
+    assert sum(widths.values()) <= frames.PAGE_WIDTH_PX
+    assert widths["result"] == frames.text_column_widths(table.value)["result"]

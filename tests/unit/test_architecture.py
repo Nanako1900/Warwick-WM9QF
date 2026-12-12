@@ -228,6 +228,42 @@ def test_magic_scan_finds_an_attribute_docstring():
     ]
 
 
+def stray_strings(body: list[ast.stmt], docstring_allowed: bool) -> list[int]:
+    """Lines of string expressions that document nothing.
+
+    A string expression is a docstring if it is the first statement of a module, class or
+    function, or directly follows an assignment (the docstring of a constant). Any other is
+    left over, such as a constant's docstring moved away from it by a new constant.
+    """
+    found: list[int] = []
+    for index, node in enumerate(body):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            first = docstring_allowed and index == 0
+            after_assignment = index > 0 and isinstance(body[index - 1], ast.Assign | ast.AnnAssign)
+            if isinstance(node.value.value, str) and not (first or after_assignment):
+                found.append(node.lineno)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            found.extend(stray_strings(node.body, docstring_allowed=True))
+        else:
+            for inner in blocks(node):
+                found.extend(stray_strings(inner, docstring_allowed=False))
+    return found
+
+
+@pytest.mark.parametrize("path", python_files(), ids=lambda p: str(p.relative_to(PACKAGE_DIR)))
+def test_every_string_statement_documents_what_is_above_it(path: Path):
+    assert stray_strings(ast.parse(path.read_text(encoding="utf-8")).body, True) == []
+
+
+def test_stray_string_scan_finds_a_docstring_moved_away_from_its_constant():
+    tree = ast.parse(
+        '"""Module."""\nROWS = 10\nNAME = "x"\n"""Name."""\n"""Rows."""\n'
+        'class C:\n    """Doc."""\n    def f(self):\n        if self:\n            "stray"\n'
+    )
+
+    assert stray_strings(tree.body, True) == [5, 10]
+
+
 # --------------------------------------------------------------------------- size limits, NFR-5
 # ruff enforces at most 50 statements per function (PLR0915) and a complexity of at most 10
 # (C901). It has no rule for the length of a file, and its nesting rule PLR1702

@@ -10,17 +10,22 @@ member 2 on 2015-01-05 with bread, butter, jam and milk.
 
 from collections.abc import Callable, Iterable
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
 
+from basket_analytics.algorithms import metrics
+from basket_analytics.algorithms.metrics import METRICS, LiftMetric
+from basket_analytics.analytics.algorithm_service import AlgorithmService
 from basket_analytics.analytics.validation_store import ValidationStore
 from basket_analytics.config import AppConfig
 from basket_analytics.models import BasketFilter
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
+from basket_analytics.validation import MAX_QUANTITY
 
 OpenPage = Callable[[str], AppTest]
 
@@ -92,7 +97,7 @@ def test_ui_02_an_invalid_date_is_explained_and_nothing_is_added(
     log = log_text(config)
     assert "| WARNING | operation=add_line" in log  # refused input, not a fault of the system
     assert "result=failure" in log
-    assert "Traceback" in log  # in the file only; the page shows one line
+    assert "Traceback" not in log  # a refused request needs no traceback
 
 
 @pytest.mark.usefixtures("loaded")
@@ -146,6 +151,33 @@ def test_change_a_quantity(config: AppConfig, open_page: OpenPage):
 
     assert texts(app.success) == ["Set the quantity of 'jam' in basket 2 to 4 (it was 1)."]
     assert {line.item_name: line.quantity for line in store(config).get_basket(2).lines}["jam"] == 4
+
+
+@pytest.mark.usefixtures("loaded")
+def test_the_quantity_boxes_stop_at_the_largest_quantity_of_a_line(open_page: OpenPage):
+    app = choose_basket(open_page("web_pages/manage.py"), 2)
+
+    assert app.number_input(key="add_qty").max == MAX_QUANTITY
+    assert app.number_input(key="quantity_value").max == MAX_QUANTITY
+
+
+@pytest.mark.usefixtures("loaded")
+def test_adding_past_the_largest_quantity_of_a_line_is_explained_and_changes_nothing(
+    config: AppConfig, open_page: OpenPage
+):
+    app = open_page("web_pages/manage.py")
+    app.number_input(key="add_qty").set_value(MAX_QUANTITY)
+
+    app = add_line(app, "1", "2015-01-05", "milk")  # the line already holds 2
+
+    assert not app.exception
+    assert texts(app.error) == [
+        "Basket 1 already holds 2 of 'milk'; adding 1,000 would make 1,002, but one basket line "
+        "may hold at most 1,000."
+    ]
+    assert {line.item_name: line.quantity for line in store(config).get_basket(1).lines}[
+        "milk"
+    ] == 2
 
 
 @pytest.mark.usefixtures("loaded")
@@ -271,11 +303,49 @@ def test_running_the_validation_saves_it_and_annotates_every_row(
     assert not app.exception
     assert texts(app.success)[0].startswith("Validation saved to validation_basket.json.")
     table = app.dataframe[0].value
-    assert set(table["verdict"]) == {"within chance"}
-    assert table["adjusted_p"].notna().all()
+    # With bread: butter 2 and milk 3 reach the threshold of 2 baskets, jam and eggs share 1.
+    assert dict(zip(table["item"], table["verdict"], strict=True)) == {
+        "butter": "within chance",
+        "jam": "not tested",
+        "milk": "within chance",
+        "eggs": "not tested",
+    }
+    assert table["adjusted_p"].tolist()[1::2] == ["NULL", "NULL"]
     assert any(text.startswith("**State: current.**") for text in texts(app.markdown))
     assert ValidationStore(config.paths.evidence_dir).load() is not None
     assert "operation=validate" in log_text(config)
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_validation_that_could_not_be_saved_fails_before_shuffling(
+    config: AppConfig, open_page: OpenPage, monkeypatch: pytest.MonkeyPatch
+):
+    config.paths.evidence_dir.write_text("a file in the way", encoding="utf-8")
+    shuffled: list[object] = []
+    monkeypatch.setattr(
+        AlgorithmService, "validate_associations", lambda *args: shuffled.append(args)
+    )
+    app = open_page("web_pages/relationships.py")
+
+    app.button(key="run_validation").click().run()
+
+    assert not app.exception
+    assert texts(app.error)[0].startswith("Cannot write ")
+    assert shuffled == []
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_registered_metric_is_offered_on_the_relationships_page(
+    open_page: OpenPage, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(metrics, "METRICS", MappingProxyType({**METRICS, "jaccard": LiftMetric}))
+    app = open_page("web_pages/relationships.py")
+
+    choice = app.selectbox(key="relationships_metric")
+    assert list(choice.options) == ["count", "confidence", "lift", "jaccard"]
+    choice.set_value("jaccard").run()
+    assert not app.exception
+    assert len(app.dataframe[0].value) > 0
 
 
 @pytest.mark.usefixtures("loaded")
@@ -314,6 +384,10 @@ def test_member_scope_counts_members(open_page: OpenPage):
 
     assert "members_together" in app.dataframe[0].value.columns
     assert len(app.image) == 2  # CH-5 and CH-7
+    captions = texts(app.caption)
+    assert "Items with the largest weighted degree: shared members summed over pairs." in captions
+    legend = next(text for text in captions if text.startswith("Ranked by"))
+    assert "Only pairs bought together in at least 2 members are tested" in legend
 
 
 # --------------------------------------------------------------------------- Analytics

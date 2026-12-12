@@ -23,12 +23,13 @@ from matplotlib.text import Text
 
 from basket_analytics.algorithms.familywise import AdjustedPVerdict
 from basket_analytics.algorithms.validation_results import ValidationResult
-from basket_analytics.analytics.algorithm_service import AlgorithmService
+from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.config import AnalyticsSettings
 from basket_analytics.exceptions import ExportError, InvalidInputError
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
+from basket_analytics.validation import MAX_ITEM_NAME_LENGTH
 from basket_analytics.visualisation import network, null_model, style
 from basket_analytics.visualisation.charts import CHART_FILES, VisualisationService
 
@@ -166,6 +167,71 @@ def test_ch5_names_fit_inside_the_plot(service: VisualisationService):
         assert plot.y0 - 1 <= box.y0 <= box.y1 <= plot.y1 + 1, label.get_text()
 
 
+LONG_NAME = ("extra large family pack of assorted seasonal vegetables " * 2)[:MAX_ITEM_NAME_LENGTH]
+
+
+@pytest.fixture
+def long_named(loaded_db: DatabaseManager) -> VisualisationService:
+    """The tiny data with a 100-character item, the longest name an item may have, bought
+    most often and together with milk."""
+    repository = BasketRepository(loaded_db)
+    for member in (1, 2):
+        repository.add_line(member, date(2015, 1, 5), LONG_NAME, quantity=5)
+    return make_service(loaded_db)
+
+
+def test_short_labels_keep_names_up_to_the_limit_and_cut_longer_ones():
+    assert len("packaged fruit/vegetables") == style.MAX_LABEL_LENGTH  # the longest real name
+    assert style.short_label("packaged fruit/vegetables") == "packaged fruit/vegetables"
+    shortened = style.short_label(LONG_NAME)
+    assert len(shortened) == style.MAX_LABEL_LENGTH
+    assert shortened == LONG_NAME[: style.MAX_LABEL_LENGTH - 1] + style.ELLIPSIS
+
+
+def test_ch1_shortens_a_long_item_name_and_still_fits(long_named: VisualisationService):
+    figure = long_named.top_items()
+    figure.draw_without_rendering()
+
+    labels = [label.get_text() for label in figure.axes[0].get_yticklabels()]
+    assert labels[0] == style.short_label(LONG_NAME)
+    drawn = figure.get_tightbbox()
+    assert drawn is not None
+    assert drawn.x0 >= figure.bbox_inches.x0 - 0.01
+
+
+def test_ch5_shortens_a_long_item_name_and_lays_out_without_collapsing(
+    long_named: VisualisationService,
+):
+    # With the full name, constrained layout warned that the axes collapsed to zero size; the
+    # suite turns that warning into a failure.
+    figure = long_named.cooccurrence_network(min_weight=1)
+    figure.draw_without_rendering()
+
+    names = [label.get_text() for label in figure.axes[0].texts]
+    assert style.short_label(LONG_NAME) in names
+    assert all(len(name) <= style.MAX_LABEL_LENGTH for name in names)
+    plot = figure.axes[0].get_window_extent()
+    assert plot.width > 0
+    assert plot.height > 0
+
+
+def test_ch7_shortens_long_names_in_its_note(
+    long_named: VisualisationService, loaded_db: DatabaseManager
+):
+    result = AlgorithmService(BasketRepository(loaded_db)).validate_associations(
+        shuffles=5, seed=3, min_pair_count=2
+    )
+    strongest = result.strongest_pair()
+    assert strongest is not None
+    long_pair = replace(strongest, first=LONG_NAME)
+
+    figure = long_named.observed_vs_shuffled(replace(result, pair_deviations=(long_pair,)))
+
+    note = " ".join(texts_of(figure))
+    assert style.short_label(LONG_NAME) in note
+    assert LONG_NAME not in note
+
+
 def test_no_module_uses_pyplot_global_state():
     assert {path.name for path in VISUALISATION_DIR.glob("*.py")} >= {"charts.py", "style.py"}
     for path in VISUALISATION_DIR.glob("*.py"):
@@ -199,7 +265,7 @@ def test_ch1_and_ch4_accept_another_n(service: VisualisationService):
 def test_ch2_monthly_baskets_is_a_line(service: VisualisationService):
     axes = service.monthly_baskets().axes[0]
 
-    assert values(axes.get_lines()[0].get_ydata()) == [3, 1]  # 2015-01: 3 baskets, 2015-07: 1
+    assert values(axes.get_lines()[0].get_ydata())[::6] == [3, 1]  # 2015-01: 3, 2015-07: 1
     assert axes.get_ylim()[0] == 0
 
 
@@ -210,6 +276,13 @@ def test_ch2_with_one_month_labels_it_once(loaded_db: DatabaseManager):
 
     assert values(axes.get_lines()[0].get_ydata()) == [3]
     assert [text.get_text() for text in axes.texts] == ["3"]
+
+
+def test_ch2_counts_a_month_without_baskets_as_zero(loaded_db: DatabaseManager):
+    # The baskets are in January and July 2015; the months between have none.
+    axes = make_service(loaded_db).monthly_baskets().axes[0]
+
+    assert values(axes.get_lines()[0].get_ydata()) == [3, 0, 0, 0, 0, 0, 1]
 
 
 def test_values_have_short_readable_labels():
@@ -256,6 +329,15 @@ def test_ch5_threshold_can_be_overridden(
     assert shows_no_data(figure) == (drawn == 0)
 
 
+def test_ch5_refuses_a_minimum_below_one_before_reading_the_data(
+    service: VisualisationService, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(BasketAnalytics, "summary", lambda _self: pytest.fail("read the data"))
+
+    with pytest.raises(InvalidInputError, match="min_weight must be at least 1, got 0"):
+        service.cooccurrence_network(min_weight=0)
+
+
 def test_ch6_weekday_baskets(service: VisualisationService):
     axes = service.weekday_baskets().axes[0]
 
@@ -280,6 +362,17 @@ def test_ch7_marks_the_real_value_of_each_global_indicator(
         assert observed_lines(axes.get_lines(), null_model.OBSERVED_LABEL) == [comparison.observed]
         assert sum(patch.get_height() for patch in bars(axes)) == validation.repetitions
     assert str(validation.repetitions) in figure.get_suptitle()
+
+
+@pytest.mark.parametrize(("scope", "unit"), [(Scope.BASKET, "baskets"), (Scope.MEMBER, "members")])
+def test_ch7_names_what_frequent_pairs_share_at_the_scope_of_the_result(
+    service: VisualisationService, validation: ValidationResult, scope: Scope, unit: str
+):
+    figure = service.observed_vs_shuffled(validation, scope)
+
+    assert f"Frequent pairs: in ≥ {validation.min_pair_count} {unit} together" in (
+        figure.get_suptitle()
+    )
 
 
 @pytest.mark.parametrize("variant", ["as computed", "no real frequent pair", "infinite values"])

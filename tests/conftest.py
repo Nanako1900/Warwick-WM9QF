@@ -39,6 +39,11 @@ def missing_column_csv() -> Path:
 
 
 @pytest.fixture
+def earlier_schema_sql() -> Path:
+    return FIXTURES_DIR / "earlier_schema.sql"
+
+
+@pytest.fixture
 def tmp_db(tmp_path: Path) -> DatabaseManager:
     """A new database with the schema created, unique to each test."""
     database = DatabaseManager(tmp_path / "basket.db")

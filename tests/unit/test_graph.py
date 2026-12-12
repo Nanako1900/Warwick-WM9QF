@@ -340,6 +340,17 @@ def test_breadth_first_rejects_negative_hops(graph: CooccurrenceGraph):
         graph.breadth_first("milk", -1)
 
 
+def test_edges_refuse_a_minimum_weight_below_one_when_called(graph: CooccurrenceGraph):
+    # Refused at once, not when the edges are first iterated.
+    with pytest.raises(InvalidInputError, match="min_weight must be at least 1, got 0"):
+        graph.edges(0)
+
+
+def test_breadth_first_rejects_a_minimum_weight_below_one(graph: CooccurrenceGraph):
+    with pytest.raises(InvalidInputError, match="min_weight must be at least 1, got 0"):
+        graph.breadth_first("milk", 1, 0)
+
+
 def test_edge_is_immutable():
     edge = Edge("bread", "milk", 3)
 

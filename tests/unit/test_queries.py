@@ -177,6 +177,59 @@ def test_qry_02_member_ties_are_broken_by_units_then_member(repository: BasketRe
     assert rows == ((1, 2, 7), (2, 1, 4), (3, 1, 1), (9, 1, 1))
 
 
+@pytest.fixture
+def late_apple(repository: BasketRepository) -> BasketRepository:
+    """``tiny_clean.csv`` and "apple" in the eggs basket (3_2015-07-21).
+
+    Apple sorts first by name but gets the last identifier (6), so wherever it ties, the
+    identifier order the database meets the rows in is the opposite of the name order the
+    queries document: with jam on 1 unit in 1 basket, with bread and milk next to eggs, and
+    with eggs as July's best seller.
+    """
+    repository.add_line(3, date(2015, 7, 21), "apple")
+    return repository
+
+
+@pytest.mark.parametrize(
+    ("query_id", "params", "expected"),
+    [
+        ("Q02", {"n": UNLIMITED}, ["milk", "bread", "butter", "eggs", "apple", "jam"]),
+        ("Q03", {"n": UNLIMITED}, ["apple", "jam", "butter", "eggs", "bread", "milk"]),
+        (
+            "Q09",
+            {"item": "eggs", "min_count": 1, "metric": "count", "n": UNLIMITED},
+            ["apple", "bread", "milk"],
+        ),
+        ("Q11", {"n": 3}, ["milk", "bread", "butter", "apple", "eggs"]),
+    ],
+)
+def test_item_ties_follow_the_names_not_the_identifiers(
+    late_apple: BasketRepository, query_id: str, params: dict[str, SqlValue], expected: list[str]
+):
+    result = late_apple.run_named(query_id, params)
+    item = result.columns.index("item")
+
+    assert [row[item] for row in result.rows] == expected
+
+
+@pytest.fixture
+def members_in_reverse(tmp_db: DatabaseManager) -> BasketRepository:
+    """Members 50, 40, 30, 20 and 10, created in that order, each with milk on two days: they
+    tie on every count, and the database meets them highest number first."""
+    repository = BasketRepository(tmp_db)
+    for member in (50, 40, 30, 20, 10):
+        repository.add_line(member, date(2015, 1, 5), "milk")
+        repository.add_line(member, date(2015, 1, 6), "milk")
+    return repository
+
+
+@pytest.mark.parametrize("query_id", ["Q04", "Q10"])
+def test_member_ties_follow_the_member_numbers(members_in_reverse: BasketRepository, query_id: str):
+    rows = members_in_reverse.run_named(query_id, {"n": UNLIMITED}).rows
+
+    assert [row[0] for row in rows] == [10, 20, 30, 40, 50]
+
+
 def test_run_named_rejects_wrong_parameters(repository: BasketRepository):
     with pytest.raises(InvalidInputError, match="missing"):
         repository.run_named("Q02")
