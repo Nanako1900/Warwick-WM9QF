@@ -101,3 +101,23 @@ def test_a_home_directory_that_is_the_file_system_root_is_left_alone(
     text = str(root / "etc" / "hosts")
 
     assert short_paths(text) == text
+
+
+@pytest.mark.usefixtures("machine")
+def test_a_python_installation_behind_a_symbolic_link_is_hidden_by_its_real_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Homebrew, for one, gives ``sys.base_prefix`` as a link, and tracebacks name the target.
+    real = tmp_path / "cellar" / "python" / "3.12.1"
+    real.mkdir(parents=True)
+    link = tmp_path / "opt-python"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setattr(sys, "base_prefix", str(link))
+    sep = os.sep
+
+    text = f"{real / 'lib' / 'json' / 'decoder.py'}, {link / 'lib' / 'json' / 'decoder.py'}"
+
+    assert short_paths(text) == (
+        f"{PYTHON_PLACEHOLDER}{sep}lib{sep}json{sep}decoder.py, "
+        f"{PYTHON_PLACEHOLDER}{sep}lib{sep}json{sep}decoder.py"
+    )

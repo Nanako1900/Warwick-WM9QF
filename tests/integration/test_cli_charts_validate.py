@@ -178,7 +178,10 @@ def test_validate_refuses_an_unknown_scope(
 
     err = capsys.readouterr().err
     assert exit_code == 2
-    assert "invalid choice: 'aisle' (choose from basket, member)" in err
+    # The wording after "choose from" differs between Python versions.
+    assert "argument --scope: invalid choice: 'aisle'" in err
+    assert "basket" in err
+    assert "member" in err
 
 
 def test_validate_fails_before_shuffling_when_the_evidence_directory_cannot_be_written(
