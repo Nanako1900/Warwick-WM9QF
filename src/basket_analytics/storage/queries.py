@@ -1,10 +1,13 @@
 """The named query library Q01 to Q14.
 
-Each query is fixed SQL with named placeholders (``:n``, ``:item`` ...). Four rules apply
+Each query is fixed SQL with named placeholders (``:n``, ``:item`` ...). Five rules apply
 throughout: every query with a ``LIMIT`` ends its ``ORDER BY`` with a name or
 number so that ties come out in a fixed order; ``LIMIT :n`` with ``n = -1`` returns every
 row; members and items are counted from the transaction tables, not from ``members`` and
-``items``; and ratios multiply by ``1.0`` first, because integer division truncates.
+``items``; ratios multiply by ``1.0`` first, because integer division truncates; and the pair
+and triple queries (Q08, Q13, Q14) take each combination once with ``item_id <`` but name its
+items in name order with the scalar ``min`` and ``max``, as the graph does, because identifiers
+follow the names only right after an import, not after an item is added or renamed.
 """
 
 from collections.abc import Iterator, Mapping
@@ -16,6 +19,10 @@ from basket_analytics.models import SqlValue
 
 UNLIMITED = -1
 """Value of ``:n`` that makes ``LIMIT :n`` return every row (SQLite's convention)."""
+
+Q09_METRICS = ("count", "confidence", "lift")
+"""The values of ``:metric`` that Q09's ``ORDER BY`` knows (any other orders by count): fixed by
+the SQL, unlike the metrics registered in ``algorithms/metrics.py``."""
 
 
 BEYOND_REQUIREMENTS = "beyond the requirements"
@@ -118,7 +125,8 @@ ORDER BY distinct_items
 """
 
 _Q08 = """
-SELECT ia.name AS item_a, ib.name AS item_b, COUNT(*) AS baskets_together
+SELECT min(ia.name, ib.name) AS item_a, max(ia.name, ib.name) AS item_b,
+       COUNT(*) AS baskets_together
 FROM basket_items AS a
 JOIN basket_items AS b ON a.basket_id = b.basket_id AND a.item_id < b.item_id
 JOIN items AS ia ON ia.item_id = a.item_id
@@ -216,7 +224,10 @@ ORDER BY b.member_id
 """
 
 _Q13 = """
-SELECT ia.name AS item_a, ib.name AS item_b, ic.name AS item_c, COUNT(*) AS baskets_together
+SELECT min(ia.name, ib.name, ic.name) AS item_a,
+       max(min(ia.name, ib.name), min(max(ia.name, ib.name), ic.name)) AS item_b,
+       max(ia.name, ib.name, ic.name) AS item_c,
+       COUNT(*) AS baskets_together
 FROM basket_items AS a
 JOIN basket_items AS b ON b.basket_id = a.basket_id AND a.item_id < b.item_id
 JOIN basket_items AS c ON c.basket_id = a.basket_id AND b.item_id < c.item_id
@@ -235,7 +246,8 @@ WITH member_items AS (
     FROM basket_items AS bi
     JOIN baskets AS b USING (basket_id)
 )
-SELECT ia.name AS item_a, ib.name AS item_b, COUNT(*) AS members_together
+SELECT min(ia.name, ib.name) AS item_a, max(ia.name, ib.name) AS item_b,
+       COUNT(*) AS members_together
 FROM member_items AS a
 JOIN member_items AS b ON a.member_id = b.member_id AND a.item_id < b.item_id
 JOIN items AS ia ON ia.item_id = a.item_id

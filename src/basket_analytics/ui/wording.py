@@ -16,14 +16,12 @@ from basket_analytics.algorithms.validation_results import ValidationResult
 from basket_analytics.analytics.algorithm_service import Scope
 from basket_analytics.analytics.validation_store import SavedState, StoredValidation
 from basket_analytics.models import Basket, BasketFilter, ConsoleResult
+from basket_analytics.ui import frames
 
 P_VALUE_DIGITS = 3
 """Significant digits of an adjusted p-value, as on CH-7."""
 
 Z_DECIMALS = 2
-
-_UNIT = {Scope.BASKET: "baskets", Scope.MEMBER: "members"}
-"""What is counted when two items are "together" in each scope (FR-4.15)."""
 
 _STATE_TEXT: Mapping[SavedState, str] = {
     SavedState.MISSING: (
@@ -45,21 +43,17 @@ _STATE_TEXT: Mapping[SavedState, str] = {
 
 VERDICT_EXPLANATION = (
     "Each verdict compares the pair with shuffled copies of the data that keep every basket's "
-    "size and every item's total, so 'within chance' means the two items are bought together "
-    "no more often than chance alone would give, and the row then mainly reflects how popular "
-    "they are."
+    "size and every item's total, so 'within chance' means the data give no evidence that the "
+    "two items are bought together more often than chance alone would give, and the row may "
+    "then simply reflect how popular they are."
 )
 """The one-sentence explanation at the top of the Relationships page."""
 
-ADJUSTED_P_NOTE = (
-    "Adjusted p: the share of shuffles in which some pair of the same family is at least as "
-    "far above its chance level as this pair, which allows for the thousands of pairs "
-    f"compared. Below {CLEAR_P_VALUE:g} the verdict is beyond chance, below "
-    f"{BORDERLINE_P_VALUE:g} borderline (not robust to the number of shuffles), otherwise "
-    "within chance. A lift at or below 1 means the items are bought together no more often "
-    "than if they were independent."
+NO_ITEMS_MESSAGE = (
+    "There are no items to choose from: no basket holds any item, because every basket has "
+    "been deleted. Go to the Data page and refresh the dataset to load it again."
 )
-"""How to read the annotation columns, under the recommendation table."""
+"""What the Relationships page says when the data hold no basket line."""
 
 REACH_GUIDANCE = (
     "The first step reaches the items that share at least the minimum co-occurrence with the "
@@ -102,12 +96,34 @@ def page_caption(page: int, pages: int, page_size: int, total: int) -> str:
     return f"Lines {first:,} to {last:,} of {total:,} matching lines (page {page:,} of {pages:,})."
 
 
+def adjusted_p_note(threshold: int, scope: Scope) -> str:
+    """How to read the annotation columns, under the recommendation table.
+
+    Args:
+        threshold: The validation's frequent-pair threshold: the pairs together at least this
+            often are the ones tested.
+        scope: What is counted as together.
+    """
+    return (
+        "Adjusted p: the share of shuffles in which some tested pair is at least as far above "
+        "its chance level as this pair, which allows for the many pairs compared. Only pairs "
+        f"bought together in at least {threshold:,} {scope.unit} are tested ('not tested' "
+        "otherwise), because the counts of rarer pairs vary too little over the shuffles for "
+        f"their z-scores to mean much. Below {CLEAR_P_VALUE:g} the verdict is beyond chance, "
+        f"below {BORDERLINE_P_VALUE:g} borderline (not robust to the number of shuffles), "
+        f"otherwise within chance. A lift from {frames.NEAR_INDEPENDENCE_LOW:g} to "
+        f"{frames.NEAR_INDEPENDENCE_HIGH:g} reads as near independence: the items are bought "
+        "together hardly more or less often than if they were independent (a lift of 1); "
+        f"above {frames.NEAR_INDEPENDENCE_HIGH:g} as above independence and below "
+        f"{frames.NEAR_INDEPENDENCE_LOW:g} as below independence."
+    )
+
+
 def empty_recommendations(item: str, min_count: int, scope: Scope) -> str:
     """Why an item has no recommendations, and what to try instead."""
-    unit = _UNIT[scope]
     return (
         f"'{item}' does not have enough co-occurrence records at the current threshold: no "
-        f"other item shares at least {min_count:,} {unit} with it. Lower the minimum "
+        f"other item shares at least {min_count:,} {scope.unit} with it. Lower the minimum "
         "co-occurrence to see weaker pairs, keeping in mind that pairs seen only a few times "
         "are not reliable."
     )
@@ -136,22 +152,26 @@ def reach_counts(hops: Mapping[str, int], steps: int, linked_others: int) -> str
 
 def empty_reach(item: str, min_weight: int, scope: Scope) -> str:
     """Why nothing can be reached from an item, and what to try instead (ALG-4)."""
-    unit = _UNIT[scope]
     return (
-        f"'{item}' shares at least {min_weight:,} {unit} with no other item, so nothing can "
+        f"'{item}' shares at least {min_weight:,} {scope.unit} with no other item, so nothing can "
         "be reached from it at this minimum. Lower the minimum to follow weaker links, keeping "
         "in mind that links seen only a few times are not reliable."
     )
 
 
-def validation_finding(result: ValidationResult) -> str:
-    """What the strongest frequent pair of a result supports, in one sentence."""
+def validation_finding(result: ValidationResult, scope: Scope) -> str:
+    """What the strongest frequent pair of a result supports, in one sentence.
+
+    Args:
+        result: A result of the permutation null model.
+        scope: The scope it was computed at, which says what the threshold counts.
+    """
     strongest = result.strongest_pair()
-    threshold = result.min_pair_count
+    frequent = f"at least {result.min_pair_count:,} {scope.unit}"
     if strongest is None or strongest.frequent_adjusted_p is None:
         return (
-            f"No pair of items is bought together in at least {threshold:,} baskets, so this "
-            "result cannot say whether any pair goes together more often than chance."
+            f"No pair of items is bought together in {frequent}, so this result cannot say "
+            "whether any pair goes together more often than chance."
         )
     p_value = strongest.frequent_adjusted_p.positive
     verdict = AdjustedPVerdict.of(p_value)
@@ -162,12 +182,12 @@ def validation_finding(result: ValidationResult) -> str:
     )
     if verdict is AdjustedPVerdict.BEYOND_CHANCE:
         return (
-            f"Among pairs bought together in at least {threshold:,} baskets, {pair} "
-            f"({figures}) is bought together more often than chance would give."
+            f"Among pairs bought together in {frequent}, {pair} ({figures}) is bought together "
+            "more often than chance would give."
         )
     return (
-        f"Among pairs bought together in at least {threshold:,} baskets, no pair is reliably "
-        f"bought together more often than chance would give. The strongest, {pair} "
+        f"Among pairs bought together in {frequent}, the data give no reliable evidence that "
+        f"any pair is bought together more often than chance would give. The strongest, {pair} "
         f"({figures}), is {verdict.value}, which is not enough to claim an association."
     )
 
@@ -178,11 +198,20 @@ def validation_state_text(state: SavedState) -> str:
 
 
 def stored_validation_details(stored: StoredValidation) -> str:
-    """When and how a saved result was computed."""
+    """When and how a saved result was computed, and how many tested pairs get each verdict.
+
+    The counts are those of ``validate``'s summary: the verdicts the recommendation table
+    shows, for the pairs of the frequent-pair family.
+    """
     computed = stored.computed_at.strftime("%Y-%m-%d %H:%M UTC")
+    verdicts = stored.result.verdict_counts()
+    counts = ", ".join(
+        f"{count:,} {frames.verdict_label(verdict)}" for verdict, count in verdicts.items()
+    )
     return (
         f"Computed {computed} with {stored.shuffles:,} shuffles (seed {stored.seed}); "
-        f"frequent pairs share at least {stored.result.min_pair_count:,} {_UNIT[stored.scope]}."
+        f"frequent pairs share at least {stored.result.min_pair_count:,} {stored.scope.unit}. "
+        f"Verdicts of the {sum(verdicts.values()):,} pairs tested: {counts}."
     )
 
 

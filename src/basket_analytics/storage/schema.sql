@@ -16,10 +16,13 @@ CREATE TABLE IF NOT EXISTS baskets (
     UNIQUE (member_id, basket_date)
 );
 
+-- 1000 is MAX_QUANTITY in validation.py, the largest quantity of one basket line.
+-- typeof() also refuses text and fractions, which compare greater than any number.
 CREATE TABLE IF NOT EXISTS basket_items (
     basket_id INTEGER NOT NULL REFERENCES baskets (basket_id) ON DELETE CASCADE,
     item_id   INTEGER NOT NULL REFERENCES items (item_id)     ON DELETE RESTRICT,
-    quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+    quantity  INTEGER NOT NULL DEFAULT 1
+              CHECK (typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 1000),
     PRIMARY KEY (basket_id, item_id)
 ) WITHOUT ROWID;
 
@@ -49,6 +52,11 @@ CREATE TRIGGER IF NOT EXISTS trg_basket_items_delete AFTER DELETE ON basket_item
 BEGIN UPDATE meta SET value = value + 1 WHERE key = 'data_version'; END;
 CREATE TRIGGER IF NOT EXISTS trg_items_update AFTER UPDATE OF name ON items
 BEGIN UPDATE meta SET value = value + 1 WHERE key = 'data_version'; END;
+-- A basket moved to another member or day changes the member-level graph. Inserting or
+-- deleting a basket needs no trigger: a new basket is empty until its lines arrive, and
+-- deleting one deletes its lines (each counted above); the program never keeps an empty one.
+CREATE TRIGGER IF NOT EXISTS trg_baskets_update AFTER UPDATE OF member_id, basket_date ON baskets
+BEGIN UPDATE meta SET value = value + 1 WHERE key = 'data_version'; END;
 
 CREATE INDEX IF NOT EXISTS idx_baskets_date      ON baskets (basket_date);
 CREATE INDEX IF NOT EXISTS idx_basket_items_item ON basket_items (item_id, basket_id);
@@ -74,3 +82,6 @@ SELECT b.basket_id,
 FROM baskets AS b
 JOIN basket_items AS bi USING (basket_id)
 GROUP BY b.basket_id;
+
+-- SCHEMA_VERSION in schema_upgrade.py: databases made before this schema have 0.
+PRAGMA user_version = 1;

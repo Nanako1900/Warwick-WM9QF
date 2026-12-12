@@ -9,9 +9,10 @@ explicitly with ``BEGIN IMMEDIATE`` / ``COMMIT`` / ``ROLLBACK``. In any other mo
 may have a transaction open already, and ``PRAGMA foreign_keys = ON`` is silently ignored
 inside a transaction; the setting is therefore read back on every connection.
 
-Only :meth:`DatabaseManager.create_schema` may create the database file. Every other
-connection is opened with the URI option ``mode=rw``, so reading or writing before any data
-has been imported reports that clearly instead of leaving an empty file behind.
+Only :meth:`DatabaseManager.create_schema` and the import's :meth:`DatabaseManager.replacing`
+create the database file. Every other connection is opened with the URI option ``mode=rw``, so
+reading or writing before any data has been imported reports that clearly instead of leaving an
+empty file behind.
 
 :meth:`DatabaseManager.open_restricted` provides the connection for SQL the user types on the
 SQL page. ``mode=ro`` alone is not enough there: it binds only the main database, and a
@@ -33,9 +34,11 @@ from pathlib import Path
 from basket_analytics.exceptions import (
     ConfigError,
     InvalidInputError,
+    NoDataError,
     RecordConflictError,
     StorageError,
 )
+from basket_analytics.storage.schema_upgrade import refused_line, schema_script
 
 Connector = Callable[..., sqlite3.Connection]
 """Signature of :func:`sqlite3.connect`; replaceable so tests can simulate faulty drivers."""
@@ -85,30 +88,64 @@ with "string or blob too big" instead. ``printf`` stops at the limit too, but wh
 depends on the SQLite version: 3.50.4 returns NULL, 3.53.4 fails like the other functions.
 """
 
+LOCKED_ADVICE = "Close any other program that is using the database file, then try again."
+"""Added to the message of an error caused by another connection's lock."""
+
+LOCK_CODES = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
+DATABASE_FAILURE_CODES = LOCK_CODES | {
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CORRUPT,
+    sqlite3.SQLITE_NOTADB,
+    sqlite3.SQLITE_FULL,
+    sqlite3.SQLITE_NOMEM,
+    sqlite3.SQLITE_CANTOPEN,
+}
+"""Primary result codes that mean the database itself failed, whatever the statement was."""
+
+_PRIMARY_CODE_MASK = 0xFF
+"""An extended result code holds its primary code in the low byte."""
+
 PROGRESS_CHECK_INSTRUCTIONS = 1_000
 """Virtual-machine instructions between two checks of the time limit (microseconds of work)."""
 
 
 @contextmanager
-def translate_errors(action: str) -> Generator[None, None, None]:
+def translate_errors(
+    action: str, conflict: type[StorageError | RecordConflictError] = RecordConflictError
+) -> Generator[None, None, None]:
     """Re-raise ``sqlite3`` exceptions from the enclosed block as domain exceptions.
 
-    Constraint violations become :class:`RecordConflictError`; every other database error
-    becomes :class:`StorageError`. An integer too large for SQLite cannot even be bound and
-    makes ``sqlite3`` raise :class:`OverflowError`, which becomes :class:`InvalidInputError`.
-    Other exceptions pass through unchanged.
+    Constraint violations become ``conflict``; every other database error becomes
+    :class:`StorageError`. An integer too large for SQLite cannot even be bound and makes
+    ``sqlite3`` raise :class:`OverflowError`, which becomes :class:`InvalidInputError`. Other
+    exceptions pass through unchanged.
 
     Args:
         action: What was being attempted, used as the start of the error message.
+        conflict: :class:`RecordConflictError` where a user's request can break a constraint,
+            :class:`StorageError` where only a fault of the program can.
     """
     try:
         yield
     except sqlite3.IntegrityError as error:
-        raise RecordConflictError(f"{action} violates a database constraint: {error}") from error
+        raise conflict(f"{action} violates a database constraint: {error}") from error
     except sqlite3.Error as error:
-        raise StorageError(f"{action} failed: {error}") from error
+        raise StorageError(failure_message(action, error)) from error
     except OverflowError as error:
         raise InvalidInputError(f"{action} failed: a number is too large: {error}") from error
+
+
+def is_database_failure(error: sqlite3.Error) -> bool:
+    """Whether ``error`` is a failure of the database itself (:data:`DATABASE_FAILURE_CODES`)."""
+    code = getattr(error, "sqlite_errorcode", None)  # absent on errors raised by the driver
+    return code is not None and code & _PRIMARY_CODE_MASK in DATABASE_FAILURE_CODES
+
+
+def failure_message(action: str, error: sqlite3.Error) -> str:
+    """``action`` failed with ``error``, and what to do if another program holds a lock."""
+    code = getattr(error, "sqlite_errorcode", None)
+    locked = code is not None and code & _PRIMARY_CODE_MASK in LOCK_CODES
+    return f"{action} failed: {error}." + (f" {LOCKED_ADVICE}" if locked else "")
 
 
 def restricted_authorizer(
@@ -198,13 +235,28 @@ class DatabaseManager:
         """
         with self.connection() as connection:
             connection.execute(_BEGIN)
-            try:
+            with _committed(connection):
                 yield connection
-            except BaseException:
-                if connection.in_transaction:
-                    connection.execute(_ROLLBACK)
-                raise
-            connection.execute(_COMMIT)
+
+    @contextmanager
+    def replacing(self) -> Generator[sqlite3.Connection, None, None]:
+        """One transaction for an import: the schema is brought up to date, then the block runs.
+
+        The file and the schema are created if needed, as by :meth:`create_schema`, but an
+        earlier database gets ``basket_items`` rebuilt empty: the block replaces every line, so
+        one the current constraints refuse cannot stop it. If the block raises, everything is
+        rolled back, the upgrade included. Callers translate ``sqlite3`` errors.
+
+        Raises:
+            ConfigError: If the directory cannot be created or the connection configured.
+            StorageError: If the file cannot be opened or was made by a newer version.
+        """
+        with closing(self._open(create=True)) as connection:
+            script = schema_script(connection, load_schema(), self._path, keep_lines=False)
+            connection.executescript(f"{_BEGIN};\n{script}")  # left open for the block
+            with _committed(connection):
+                connection.execute(_INSERT_INSTANCE_ID, (uuid.uuid4().hex,))
+                yield connection
 
     @contextmanager
     def open_restricted(self, timeout_secs: float) -> Generator[sqlite3.Connection, None, None]:
@@ -248,18 +300,27 @@ class DatabaseManager:
         """Create every table, trigger, index and view if absent, and the instance identifier.
 
         Safe to run repeatedly: existing objects and data, including ``instance_id`` and
-        ``data_version`` in ``meta``, are left as they are.
+        ``data_version`` in ``meta``, are left as they are. A database made by an earlier
+        version of the program is upgraded in place
+        (:mod:`~basket_analytics.storage.schema_upgrade`): ``basket_items`` is rebuilt with
+        the current constraints and keeps every line, its data version and its optimiser
+        statistics, and the triggers that were added since are created. Every other
+        operation reads and writes such a database as it is; an import upgrades it with
+        :meth:`replacing` instead.
 
         Raises:
             ConfigError: If the connection cannot be configured.
-            StorageError: If the file cannot be opened or is not a database.
+            StorageError: If the file cannot be opened or is not a database, was made by a
+                newer version, or is an earlier database whose lines cannot be kept; it is then
+                unchanged.
         """
-        script = load_schema()
         with translate_errors(f"Creating the database schema in {self._path}"):
             with closing(self._open(create=True)) as connection:
-                # executescript() commits any open transaction before it runs, so it is only
-                # ever called on a fresh connection; the explicit BEGIN/COMMIT make it atomic.
-                connection.executescript(f"{_BEGIN};\n{script}\n{_COMMIT};")
+                script = schema_script(connection, load_schema(), self._path, keep_lines=True)
+                try:  # executescript() would commit an open transaction, so it has its own
+                    connection.executescript(f"{_BEGIN};\n{script}\n{_COMMIT};")
+                except sqlite3.IntegrityError as error:  # only from an earlier database's lines
+                    raise refused_line(self._path, error) from error  # closing rolls back
             with self.transaction() as connection:
                 connection.execute(_INSERT_INSTANCE_ID, (uuid.uuid4().hex,))
 
@@ -267,13 +328,9 @@ class DatabaseManager:
         if create:
             self._create_directory()
             target: Path | str = self._path
-        elif self._path.exists():
-            target = self._path.resolve().as_uri() + uri_mode
         else:
-            raise StorageError(
-                f"No data has been imported yet: the database {self._path} does not exist. "
-                "Load the dataset first."
-            )
+            self._require_file()
+            target = self._path.resolve().as_uri() + uri_mode
         try:
             connection = self._connector(target, isolation_level=None, uri=not create)
         except sqlite3.Error as error:
@@ -284,6 +341,19 @@ class DatabaseManager:
             connection.close()
             raise
         return connection
+
+    def _require_file(self) -> None:
+        """Tell a missing file (no data yet) from one that cannot be reached."""
+        try:  # Path.exists() raises without permission on Python 3.12, says False on 3.14
+            self._path.stat()
+        except FileNotFoundError as error:
+            raise NoDataError(
+                f"No data has been imported yet: the database {self._path} does not exist. "
+                "Load the dataset first."
+            ) from error
+        except OSError as error:
+            reason = error.strerror or str(error)
+            raise StorageError(f"Cannot open the database {self._path}: {reason}") from error
 
     def _create_directory(self) -> None:
         try:
@@ -301,6 +371,18 @@ class DatabaseManager:
                 f"Could not enable foreign keys on the database {self._path}: the connection "
                 "must be opened in autocommit mode (isolation_level=None) with no open transaction"
             )
+
+
+@contextmanager
+def _committed(connection: sqlite3.Connection) -> Generator[None, None, None]:
+    """Commit the open transaction after the block, or roll it back if the block raises."""
+    try:
+        yield
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute(_ROLLBACK)
+        raise
+    connection.execute(_COMMIT)
 
 
 def _restrict(connection: sqlite3.Connection, timeout_secs: float) -> None:

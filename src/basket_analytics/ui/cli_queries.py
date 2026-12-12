@@ -27,7 +27,7 @@ from basket_analytics.exceptions import ExportError
 from basket_analytics.models import BasketFilter, ConsoleResult, QueryResult, SqlValue
 from basket_analytics.storage.console import Parameters, SqlConsole
 from basket_analytics.storage.database import DatabaseManager
-from basket_analytics.storage.queries import NamedQuery, QueryLibrary
+from basket_analytics.storage.queries import Q09_METRICS, NamedQuery, QueryLibrary
 from basket_analytics.storage.reader import BasketReader, find_lines_query
 from basket_analytics.ui.cli_common import (
     EXIT_SUCCESS,
@@ -47,6 +47,8 @@ PLANS_FILE = "query_plans.csv"
 PLAN_COLUMNS = ("plan", "id", "parent", "detail")
 PREVIEW_ROWS = 10
 """Rows of each result shown in the Markdown file; the CSV files hold all of them."""
+Q09_DEFAULT_METRIC = "lift"
+"""Q09's example metric when the configured default is one only the graph knows."""
 EXAMPLE_ITEM = "sausage"
 """Item for Q09; ``test_sausage_recommendations`` checks its recommendations on the real data."""
 RANKS_PER_MONTH = 3
@@ -129,13 +131,15 @@ def example_parameters(query: NamedQuery, analytics: AnalyticsSettings) -> dict[
 
     ``n`` is the configured default length of a ranking (three ranks for Q11), ``item`` is
     :data:`EXAMPLE_ITEM`, ``min_count`` is the configured minimum of shared baskets and
-    ``metric`` the configured default ranking metric.
+    ``metric`` the configured default ranking metric if Q09 knows it, otherwise lift.
     """
+    metric = analytics.default_metric
+    known = metric if metric in Q09_METRICS else Q09_DEFAULT_METRIC
     examples: dict[str, SqlValue] = {
         "n": RANKS_PER_MONTH if query.query_id == _MONTHLY_RANKS else analytics.default_top_n,
         "item": EXAMPLE_ITEM,
         "min_count": analytics.min_pair_count,
-        "metric": analytics.default_metric,
+        "metric": known,
     }
     return {name: examples[name] for name in query.parameters}
 

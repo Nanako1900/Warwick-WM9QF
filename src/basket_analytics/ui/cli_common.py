@@ -18,6 +18,9 @@ DECIMAL_PLACES = 4
 SECONDS_DECIMALS = 2
 """Digits after the point of a duration in seconds, such as the time an ingest took."""
 NULL_TEXT = "NULL"
+"""How a dashboard table shows a missing value (Streamlit would show "None")."""
+MISSING_TEXT = "-"
+"""How the command line's tables and the evidence files show a missing value."""
 IDENTIFIER_SUFFIX = "_id"
 """Columns ending like this hold identifiers, shown without thousands separators."""
 LEFT = "<"
@@ -99,10 +102,11 @@ def format_cell(value: object, column: str) -> str:
     """Render one value of the column ``column`` for a table.
 
     Whole numbers get thousands separators unless the column holds identifiers, fractions get
-    :data:`DECIMAL_PLACES` digits, and SQL ``NULL`` is shown as ``NULL``.
+    :data:`DECIMAL_PLACES` digits, and a missing value (SQL ``NULL``) is
+    :data:`MISSING_TEXT`.
     """
     if value is None:
-        return NULL_TEXT
+        return MISSING_TEXT
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if column.endswith(IDENTIFIER_SUFFIX) else f"{number:,}"
@@ -112,7 +116,7 @@ def format_cell(value: object, column: str) -> str:
 
 
 def column_alignment(rows: Sequence[Sequence[object]], column_count: int) -> str:
-    """``>`` for columns whose values are all numbers or ``NULL``, ``<`` for the others."""
+    """``>`` for columns whose values are all numbers or missing, ``<`` for the others."""
     return "".join(
         RIGHT
         if all(row[index] is None or isinstance(row[index], numbers.Real) for row in rows)

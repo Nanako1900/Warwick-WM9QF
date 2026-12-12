@@ -101,7 +101,9 @@ class IngestionPipeline:
 
         Nothing is written if the source cannot be loaded. The database import is atomic:
         if it fails, the database keeps its previous contents (the CSV outputs, written just
-        before, already describe the new data).
+        before, already describe the new data). It creates the database and its schema if
+        needed, and upgrades a database made by an earlier version of the program in the same
+        transaction (:meth:`~basket_analytics.storage.writer.BasketWriter.replace_all`).
 
         Args:
             source: The CSV file to import.
@@ -110,17 +112,17 @@ class IngestionPipeline:
 
         Raises:
             DataLoadError: If the source cannot be read or lacks a required column.
+            InvalidInputError: If more rows than one basket line may hold describe one line.
             ExportError: If an output file cannot be written.
             ConfigError: If the database connection cannot be configured.
-            RecordConflictError: If the cleaned data violates a database constraint.
-            StorageError: If the database cannot be written.
+            StorageError: If the database cannot be written, was made by a newer version of
+                the program, or refuses the cleaned data (a fault of the program).
         """
         start = clock()
         loaded = self._loader.load(source)
         cleaning = self._cleaner.clean(loaded.frame)
         _write_csv(cleaning.cleaned, self._cleaned_csv)
         _write_csv(cleaning.rejected, self._rejects_csv)
-        self._database.create_schema()
         import_run = self._repository.replace_all(
             cleaning.cleaned, _run_info(loaded, cleaning.report)
         )

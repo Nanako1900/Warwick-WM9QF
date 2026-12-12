@@ -2,7 +2,10 @@
 
 Each metric is a subclass of :class:`RankingMetric` with a single method, ``score``. The
 recommendation algorithm only calls ``metric.score(...)``, so a new metric (for example
-Jaccard) is one new subclass and needs no change to the algorithm or to the services.
+Jaccard) is one new subclass and one entry in :data:`METRICS`, and needs no change to the
+algorithm, the services, the configuration check or the dashboard, which all take the names
+from :func:`metric_names`. The SQL query Q09 orders by the three metrics its own SQL
+implements (``Q09_METRICS`` in ``storage/queries.py``).
 
 Arguments of ``score``, all counts of baskets (``x`` is the item asked about, ``y`` the
 candidate):
@@ -16,6 +19,7 @@ As produced by the co-occurrence graph, ``baskets_x``, ``baskets_y`` and ``total
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from types import MappingProxyType
 
 from basket_analytics.exceptions import InvalidInputError
@@ -69,26 +73,33 @@ class LiftMetric(RankingMetric):
         return together * total / (baskets_x * baskets_y)
 
 
-METRIC_NAMES = ("count", "confidence", "lift")
-"""Metric names accepted by :func:`metric_by_name` and in ``analytics.default_metric``."""
-
-_METRIC_TYPES: MappingProxyType[str, type[RankingMetric]] = MappingProxyType(
+METRICS: Mapping[str, type[RankingMetric]] = MappingProxyType(
     {"count": CountMetric, "confidence": ConfidenceMetric, "lift": LiftMetric}
 )
+"""Every ranking metric by the name the configuration and the dashboard use for it: the one
+place a metric is registered."""
+
+
+def metric_names() -> tuple[str, ...]:
+    """The names of the registered metrics, in the order of :data:`METRICS`.
+
+    Read from the registry on every call, so every caller offers what is registered.
+    """
+    return tuple(METRICS)
 
 
 def metric_by_name(name: str) -> RankingMetric:
     """Return a new metric object for a configuration name.
 
     Args:
-        name: One of :data:`METRIC_NAMES`; the match is exact.
+        name: One of :func:`metric_names`; the match is exact.
 
     Raises:
-        InvalidInputError: If the name is not one of :data:`METRIC_NAMES`.
+        InvalidInputError: If the name is not one of :func:`metric_names`.
     """
-    metric_type = _METRIC_TYPES.get(name)
+    metric_type = METRICS.get(name)
     if metric_type is None:
         raise InvalidInputError(
-            f"Ranking metric must be one of {', '.join(METRIC_NAMES)}, got {name!r}."
+            f"Ranking metric must be one of {', '.join(metric_names())}, got {name!r}."
         )
     return metric_type()

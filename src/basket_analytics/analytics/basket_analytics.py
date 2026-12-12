@@ -13,14 +13,11 @@ from datetime import date
 
 import pandas as pd
 
-from basket_analytics.config import RANKING_METRICS
 from basket_analytics.exceptions import InvalidInputError, StorageError
 from basket_analytics.models import DatasetSummary, QueryResult, SqlValue
-from basket_analytics.storage.queries import UNLIMITED
+from basket_analytics.storage.queries import Q09_METRICS, UNLIMITED
 from basket_analytics.storage.store import BasketStore
-
-ITEM_SEPARATOR = ";"
-"""Joins the item names of one basket in the transaction list."""
+from basket_analytics.validation import ITEM_SEPARATOR
 
 BASKET_TRANSACTION_COLUMNS = ("basket_key", "member_id", "basket_date", "items")
 """Columns of the AI-ready ``basket_transactions`` table."""
@@ -124,8 +121,8 @@ class BasketAnalytics:
         Raises:
             InvalidInputError: If the metric is unknown or a number is out of range.
         """
-        if metric not in RANKING_METRICS:
-            choices = ", ".join(RANKING_METRICS)
+        if metric not in Q09_METRICS:
+            choices = ", ".join(Q09_METRICS)
             raise InvalidInputError(f"metric must be one of {choices}, got {metric!r}.")
         params: dict[str, SqlValue] = {
             "item": item,

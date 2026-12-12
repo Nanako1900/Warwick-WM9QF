@@ -12,9 +12,9 @@ from collections.abc import Callable
 
 import streamlit as st
 
-from basket_analytics.config import RANKING_METRICS, AppConfig
+from basket_analytics.config import AppConfig
 from basket_analytics.models import ConsoleResult, SqlValue
-from basket_analytics.storage.queries import NamedQuery, QueryLibrary
+from basket_analytics.storage.queries import Q09_METRICS, NamedQuery, QueryLibrary
 from basket_analytics.ui import frames, wording
 from basket_analytics.ui.cli_queries import example_parameters
 from basket_analytics.ui.form_inputs import (
@@ -36,7 +36,7 @@ STATEMENT_HEIGHT = 160
 LOGGED_SQL_LENGTH = 200  # characters of a typed statement kept in the activity log
 
 _TEXT_PARAMETERS = frozenset({ITEM_PARAMETER})
-_CHOICE_PARAMETERS = {"metric": RANKING_METRICS}
+_CHOICE_PARAMETERS = {"metric": Q09_METRICS}
 
 
 def render() -> None:

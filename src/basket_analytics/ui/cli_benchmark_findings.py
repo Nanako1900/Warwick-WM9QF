@@ -13,7 +13,13 @@ nothing. A ratio over a time or size of zero is "infinitely many", or 1.0 if bot
 import math
 from collections.abc import Iterable, Sequence
 
-from basket_analytics.algorithms.benchmark import GraphBuildTiming, TopKTiming
+from basket_analytics.algorithms.benchmark import (
+    ASCENDING_ORDER,
+    CANDIDATE_ORDERS,
+    RANDOM_ORDER,
+    GraphBuildTiming,
+    TopKTiming,
+)
 from basket_analytics.analytics.benchmark_service import BenchmarkReport, ScaleResult
 from basket_analytics.storage.sql_benchmark import LookupTiming
 
@@ -21,9 +27,23 @@ FINDINGS_TITLE = "What the measurements show"
 WHOLE_RATIO = 100
 """Ratios from this value up are written without decimals."""
 MS_PER_SECOND = 1_000
-GRAPH_PAIRS = "building the graph and taking its heaviest pairs"
+GRAPH_PAIRS = "building the graph from baskets already in memory and taking its heaviest pairs"
 SQL_PAIRS = "the SQL self-join Q08"
+READ_BASKETS = "reading the baskets from the database"
 GRAPH_BUILD = "building the graph"
+INDEX_REASON = (
+    "Without its index a lookup reads its whole table, which grows with the scale; with it, "
+    "only about the rows it finds, so an index gains most where the rows found grow least."
+)
+"""Why the speed-ups differ between the lookups; the rows found before it give the figures."""
+ORDER_PHRASES = {
+    RANDOM_ORDER: "With the candidates in random order",
+    ASCENDING_ORDER: (
+        "With the candidates in ascending order of score, so that every candidate displaces "
+        "the heap's worst entry"
+    ),
+}
+"""How the top-k finding introduces each order of the candidates."""
 
 
 def findings_markdown(report: BenchmarkReport) -> str:
@@ -58,16 +78,46 @@ def graph_build_finding(rows: Sequence[GraphBuildTiming]) -> str:
 
 
 def top_k_finding(rows: Sequence[TopKTiming]) -> str:
-    """From which candidate count the heap beats the sort, and both ratios at the largest."""
+    """For each order, where the heap beats the sort; then the peak memory of both.
+
+    The known orders come first, in the order of :data:`CANDIDATE_ORDERS`, then any other.
+    """
     if not rows:
         return "The bounded heap and the full sort were not timed."
+    seen = [row.order for row in rows]
+    orders = [order for order in CANDIDATE_ORDERS if order in seen]
+    orders += [order for order in dict.fromkeys(seen) if order not in CANDIDATE_ORDERS]
+    sentences = [
+        _order_finding(order, [row for row in rows if row.order == order]) for order in orders
+    ]
+    return " ".join([*sentences, _heap_memory(rows, len(orders))])
+
+
+def _order_finding(order: str, rows: Sequence[TopKTiming]) -> str:
+    """Where the heap beats the sort with the candidates in one order, and the time ratio."""
     largest = max(rows, key=lambda row: row.candidates)
+    phrase = ORDER_PHRASES.get(order, f"With the candidates in {order} order")
     return (
-        f"{_heap_lead(rows)}; at n = {largest.candidates:,} the sort took "
-        f"{_times(largest.sort_seconds, largest.heap_seconds)} as long as the heap and its "
-        f"peak memory was {_times(largest.sort_peak_bytes, largest.heap_peak_bytes)} as large "
-        f"({largest.sort_peak_bytes:,} bytes against {largest.heap_peak_bytes:,})."
+        f"{phrase}, {_heap_lead(rows)}; at n = {largest.candidates:,} the sort took "
+        f"{_times(largest.sort_seconds, largest.heap_seconds)} as long as the heap."
     )
+
+
+def _heap_memory(rows: Sequence[TopKTiming], orders: int) -> str:
+    """The heap's largest peak memory against the sort's at the largest count."""
+    heap_bytes = max(row.heap_peak_bytes for row in rows)
+    count = max(row.candidates for row in rows)
+    sort_bytes = max(row.sort_peak_bytes for row in rows if row.candidates == count)
+    where = "The heap's" if orders == 1 else f"In {_all_orders(orders)} the heap's"
+    return (
+        f"{where} peak memory was at most {heap_bytes:,} bytes, as it keeps only "
+        f"k = {rows[0].k} candidates; at n = {count:,} the sort's reached {sort_bytes:,} bytes, "
+        f"{_times(sort_bytes, heap_bytes)} as large."
+    )
+
+
+def _all_orders(orders: int) -> str:
+    return "both orders" if orders == 2 else "every order"  # noqa: PLR2004 - "both" means two
 
 
 def lookups_finding(scales: Sequence[ScaleResult]) -> str:
@@ -77,25 +127,22 @@ def lookups_finding(scales: Sequence[ScaleResult]) -> str:
         return "The lookups were not timed."
     names = dict.fromkeys(timing.lookup for timing in timings)
     parts = [f"the {name} lookup {_speed_ups(timings, name)} times as fast" for name in names]
-    return f"{_scale_span(scales)}, the indexes made {_listed(parts)}."
+    return (
+        f"{_scale_span(scales)}, the indexes made {_listed(parts)}. "
+        f"{_rows_found(_ends(scales), names)} {INDEX_REASON}"
+    )
 
 
 def pairs_finding(scales: Sequence[ScaleResult]) -> str:
-    """The SQL self-join's time over the graph's, at the smallest and the largest scale."""
+    """Q08 against the graph from baskets in memory and with their read, at both ends.
+
+    Q08 starts from the tables, while the graph's own time starts from baskets already in
+    memory; so Q08 is compared with the graph alone and with the graph plus the time to read
+    the baskets from the database, at the smallest and the largest scale.
+    """
     if not scales:
         return "The SQL self-join Q08 and the graph were not timed."
-    first = min(scales, key=lambda row: row.scale)
-    last = max(scales, key=lambda row: row.scale)
-    if first.scale == last.scale:
-        return (
-            f"At scale {first.scale}, {SQL_PAIRS} took "
-            f"{_times(first.sql.seconds, first.graph.seconds)} as long as {GRAPH_PAIRS}."
-        )
-    return (
-        f"The SQL self-join Q08 took {_times(first.sql.seconds, first.graph.seconds)} as long "
-        f"as {GRAPH_PAIRS} at scale {first.scale}, and "
-        f"{_times(last.sql.seconds, last.graph.seconds)} as long at scale {last.scale}."
-    )
+    return " ".join(_pairs_at(row) for row in _ends(scales))
 
 
 def bottleneck_finding(report: BenchmarkReport) -> str:
@@ -133,9 +180,52 @@ def _operations_at(report: BenchmarkReport, scale: int) -> list[tuple[str, float
     pairs = [
         operation
         for row in at_scale
-        for operation in ((SQL_PAIRS, row.sql.seconds), (GRAPH_PAIRS, row.graph.seconds))
+        for operation in (
+            (SQL_PAIRS, row.sql.seconds),
+            (READ_BASKETS, row.read_seconds),
+            (GRAPH_PAIRS, row.graph.seconds),
+        )
     ]
     return built[:1] + lookups + pairs
+
+
+def _ends(scales: Sequence[ScaleResult]) -> list[ScaleResult]:
+    """The smallest and the largest scale, or the one scale if there is only one."""
+    first = min(scales, key=lambda row: row.scale)
+    last = max(scales, key=lambda row: row.scale)
+    return [first] if first.scale == last.scale else [first, last]
+
+
+def _rows_found(ends: Sequence[ScaleResult], names: Iterable[str]) -> str:
+    """How many rows each lookup found at the smallest and the largest scale."""
+    at = " and at ".join(f"scale {row.scale}" for row in ends)
+    counts = [f"{name} " + " and ".join(_rows_of(row, name) for row in ends) for name in names]
+    return f"Rows found at {at}: {'; '.join(counts)}."
+
+
+def _rows_of(row: ScaleResult, name: str) -> str:
+    found = [f"{timing.rows:,}" for timing in row.lookups if timing.lookup == name]
+    return found[0] if found else "not timed"
+
+
+def _pairs_at(row: ScaleResult) -> str:
+    """Q08 at one scale against the graph from memory, then with the read counted too."""
+    sql, in_memory = row.sql.seconds, row.graph.seconds
+    with_read = row.read_seconds + in_memory
+    return (
+        f"At scale {row.scale}, {SQL_PAIRS} took {_ms(sql)}, {_times(sql, in_memory)} as long "
+        f"as {GRAPH_PAIRS} ({_ms(in_memory)}), so {_faster(sql, in_memory)}; with "
+        f"{READ_BASKETS} counted as well ({_ms(row.read_seconds)} more, {_ms(with_read)} in "
+        f"all), Q08 took {_times(sql, with_read)} as long, so {_faster(sql, with_read)}."
+    )
+
+
+def _faster(sql_seconds: float, graph_seconds: float) -> str:
+    if sql_seconds < graph_seconds:
+        return "Q08 was faster"
+    if graph_seconds < sql_seconds:
+        return "the graph was faster"
+    return "neither was faster"
 
 
 def _heap_lead(rows: Sequence[TopKTiming]) -> str:
@@ -145,7 +235,7 @@ def _heap_lead(rows: Sequence[TopKTiming]) -> str:
         all(row.heap_seconds < row.sort_seconds for row in rows if row.candidates == count)
         for count in counts
     ]
-    lead = "The bounded heap was"
+    lead = "the bounded heap was"
     if all(faster):
         return f"{lead} faster than the full sort at every candidate count measured ({_n(counts)})"
     if not faster[-1]:

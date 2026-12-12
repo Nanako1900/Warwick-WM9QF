@@ -1,10 +1,14 @@
 """Error messages, results and two-step confirmations on the dashboard.
 
 Every page reaches the services through two functions here, which form the page boundary for
-errors: a :class:`BasketSystemError` is caught, recorded in the activity log with
-its traceback (EXT-3) and shown as one readable line; no traceback reaches the user (NFR-3).
+errors: a :class:`BasketSystemError` is caught, recorded in the activity log (EXT-3; with its
+traceback if it is a failure of the system) and shown as one readable line; no traceback
+reaches the user (NFR-3).
 
-- :func:`guarded` runs a read or a preparation step and shows its error in place.
+- :func:`guarded` runs a read or a preparation step and shows its error in place. Every
+  failure of a step the user started is recorded; a read the page makes whenever it is drawn
+  (``on_render=True``) is recorded once while it keeps failing the same way, because pages
+  rerun on every click.
 - :func:`perform` runs an operation that changes or writes something and records its outcome,
   success or failure, in the activity log; the page shows it with :func:`flash` after a rerun,
   so tables above the form already show the change.
@@ -19,7 +23,7 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TypeVar
+from typing import TypeVar, cast
 
 import streamlit as st
 
@@ -36,6 +40,8 @@ WORKING = "Working on it..."
 
 _PENDING_PREFIX = "pending_"
 _FLASH_PREFIX = "flash_"
+_LOGGED_FAILURES = "logged_failures"
+"""Session key of the last failure recorded for each read :func:`guarded` runs on render."""
 
 _Result = TypeVar("_Result")
 
@@ -77,17 +83,61 @@ class PendingAction:
 
 
 def guarded(
-    config: AppConfig, operation: str, params: Params, step: Callable[[], _Result]
+    config: AppConfig,
+    operation: str,
+    params: Params,
+    step: Callable[[], _Result],
+    *,
+    on_render: bool = False,
 ) -> _Result | None:
     """Run ``step``; on a domain error record it, show it and return ``None``.
 
-    Successful reads are not recorded: they happen on every rerun of a page.
+    A success is not recorded: most steps are reads, repeated on every rerun of a page, and a
+    preparation step is followed by the action it prepares, which records its own outcome.
+
+    Args:
+        config: Supplies the location of the activity log.
+        operation: Name recorded in the activity log.
+        params: The inputs recorded in the activity log.
+        step: The read or preparation step.
+        on_render: ``True`` for a read the page makes whenever it is drawn rather than one a
+            user's action started. A failure that repeats unchanged, such as every read while
+            another program holds a lock on the database, is then recorded once and only
+            shown afterwards, until the same read (operation and inputs) succeeds or fails
+            differently. A failure of any other step is recorded every time.
     """
     try:
-        return step()
+        result = step()
     except BasketSystemError as error:
-        show_error(config, operation, params, error)
+        if on_render:
+            _show_render_failure(config, operation, params, error)
+        else:
+            show_error(config, operation, params, error)
         return None
+    _logged_failures().pop(_request(operation, params), None)
+    return result
+
+
+def _request(operation: str, params: Params) -> str:
+    return f"{operation} {dict(params)!r}"
+
+
+def _logged_failures() -> dict[str, str]:
+    """The last failure recorded for each read on render (operation and inputs) in this session."""
+    logged = st.session_state.setdefault(_LOGGED_FAILURES, {})
+    return cast("dict[str, str]", logged)
+
+
+def _show_render_failure(
+    config: AppConfig, operation: str, params: Params, error: BasketSystemError
+) -> None:
+    """Show a failed read on render; record it unless it is the failure recorded last time."""
+    request, failure = _request(operation, params), f"{type(error).__name__}: {error}"
+    logged = _logged_failures()
+    if logged.get(request) == failure:
+        st.error(message_of(error))
+    elif show_error(config, operation, params, error):
+        logged[request] = failure
 
 
 def perform(
@@ -120,14 +170,20 @@ def recorded(
         return None
 
 
-def show_error(config: AppConfig, operation: str, params: Params, error: BasketSystemError) -> None:
-    """Show ``error`` as one line and record it with its traceback in the activity log."""
+def show_error(config: AppConfig, operation: str, params: Params, error: BasketSystemError) -> bool:
+    """Show ``error`` as one line and record it in the activity log.
+
+    Returns:
+        Whether it was recorded; if the log cannot be opened, the page says so instead.
+    """
     st.error(message_of(error))
     try:
         with closing(ActivityLogger(config.paths.log_file)) as activity:
             activity.record_failure(operation, error, params)
     except ConfigError as log_error:
         st.warning(f"The activity log could not record this: {message_of(log_error)}")
+        return False
+    return True
 
 
 def flash(key: str, outcome: Outcome) -> None:

@@ -1,10 +1,13 @@
 """Writing tables to files: CSV, Excel and the AI-ready data set.
 
-:class:`ReportExporter` is the abstract base the presentation layer works with; it only knows
-``export(tables, destination)``. :class:`CsvExporter` (EXT-1) and :class:`ExcelExporter`
-(EXT-2) are the two formats. Missing parent directories are created, and every file-system
-failure is reported as :class:`~basket_analytics.exceptions.ExportError` naming the path, so
-the dashboard can show a readable message instead of crashing (NFR-3).
+:class:`ReportExporter` is the abstract base of the two formats, :class:`CsvExporter` (EXT-1)
+and :class:`ExcelExporter` (EXT-2); it only knows ``export(tables, destination)``. The
+Analytics page writes its statistics through both by that one call; the other callers need
+only one format and create it directly. Missing parent directories are created, and every
+file-system failure is reported as :class:`~basket_analytics.exceptions.ExportError` naming the
+path, so the dashboard can show a readable message instead of crashing (NFR-3). Each file is
+written beside its destination under a temporary name and moved into place only once it is
+complete, so a failed export leaves the previous file as it was and no partial file behind.
 
 :func:`export_ai_ready` writes the two AI-ready CSV files (FR-4.12). Both tables already
 come from
@@ -12,12 +15,18 @@ come from
 the data.
 """
 
+import contextlib
+import io
 import re
+import secrets
+import tempfile
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 import pandas as pd
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.worksheet.worksheet import Worksheet
 
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.exceptions import ExportError, InvalidInputError
@@ -39,6 +48,18 @@ EXCEL_RESERVED_NAMES = frozenset({"history"})
 
 DEFAULT_SHEET_NAME = "Sheet"
 """Used when a table's name has nothing left after sanitising."""
+
+FORMULA_STARTS = ("=", "+", "-", "@")
+"""Characters with which a spreadsheet program may take typed text for a formula."""
+
+TEXT_CELL = "s"
+"""openpyxl's data type of a cell that holds text."""
+
+FIRST_DATA_ROW = 2
+"""Row of a worksheet that holds a table's first row; row 1 holds the column headings."""
+
+PARTIAL_SUFFIX = ".partial"
+"""End of the temporary name a file is written under before it replaces its destination."""
 
 FILE_STEM_UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 """Runs of characters that are replaced in CSV file names, so a table name is never a path."""
@@ -99,19 +120,27 @@ class ExcelExporter(ReportExporter):
     def export(self, tables: Tables, destination: Path) -> list[Path]:
         """Write every table to its own worksheet of the workbook ``destination``.
 
-        Sheet names follow Excel's rules (see :func:`excel_sheet_names`).
+        Sheet names follow Excel's rules (see :func:`excel_sheet_names`). Every text cell is
+        stored as text, so the workbook never holds a formula: openpyxl would store an item
+        name beginning with ``=`` as one. Text beginning with a character in
+        :data:`FORMULA_STARTS` also gets Excel's quote prefix, so that editing the cell keeps
+        it text.
+
+        The workbook is built in memory: ``pd.ExcelWriter`` saves its file even when writing
+        a sheet failed, and fails itself if no sheet was written yet.
 
         Raises:
             InvalidInputError: If there is no table.
-            ExportError: If the directory or the workbook cannot be written.
+            ExportError: If the directory or the workbook cannot be written, or a heading or a
+                cell holds a control character, which an Excel sheet cannot store; the message
+                names the place rather than repeating the character.
         """
         _require_tables(tables)
         sheets = excel_sheet_names(tables)
+        _refuse_control_characters(destination, sheets, tables)
         try:
-            _make_parent(destination)
-            with pd.ExcelWriter(destination, engine="openpyxl") as writer:
-                for sheet, frame in zip(sheets, tables.values(), strict=True):
-                    frame.to_excel(writer, sheet_name=sheet, index=False)
+            content = _workbook(sheets, tables)
+            _write_then_replace(destination, lambda partial: partial.write_bytes(content))
         except OSError as error:
             raise _export_error(destination, error) from error
         return [destination]
@@ -193,11 +222,99 @@ def _require_distinct(paths: list[Path], destination: Path) -> None:
 
 def _write_csv(frame: pd.DataFrame, path: Path) -> Path:
     try:
-        _make_parent(path)
-        frame.to_csv(path, index=False, encoding=TEXT_ENCODING)
+        _write_then_replace(
+            path, lambda partial: frame.to_csv(partial, index=False, encoding=TEXT_ENCODING)
+        )
     except OSError as error:
         raise _export_error(path, error) from error
     return path
+
+
+def _write_then_replace(destination: Path, write: Callable[[Path], object]) -> None:
+    """Write a file with ``write`` under a temporary name beside ``destination``, then rename it.
+
+    Renaming within one directory replaces the destination in one step, so it holds either
+    the previous file or the complete new one. If anything fails, the temporary file is
+    removed and the error raised again.
+    """
+    _make_parent(destination)
+    partial = destination.with_name(f".{destination.name}.{secrets.token_hex(4)}{PARTIAL_SUFFIX}")
+    try:
+        write(partial)
+        partial.replace(destination)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+        raise
+
+
+def _workbook(sheets: list[str], tables: Tables) -> bytes:
+    """The ``.xlsx`` file of ``tables``, one sheet each, with text kept as text."""
+    buffer = io.BytesIO()
+    writer = pd.ExcelWriter(buffer, engine="openpyxl")
+    for sheet, frame in zip(sheets, tables.values(), strict=True):
+        frame.to_excel(writer, sheet_name=sheet, index=False)
+        _keep_text_as_text(writer.sheets[sheet])
+    writer.close()
+    return buffer.getvalue()
+
+
+def _refuse_control_characters(destination: Path, sheets: list[str], tables: Tables) -> None:
+    """Refuse text that an Excel sheet cannot store, before anything is written.
+
+    openpyxl would refuse it cell by cell with a message that repeats the text, control
+    character included; this message says where it is and which character it is instead.
+    """
+    for place, text in _texts(sheets, tables):
+        found = ILLEGAL_CHARACTERS_RE.search(text)
+        if found is not None:
+            raise ExportError(
+                f"Cannot write {destination}: {place} holds a control character "
+                f"(U+{ord(found.group()):04X}), which an Excel sheet cannot store."
+            )
+
+
+def _texts(sheets: list[str], tables: Tables) -> Iterator[tuple[str, str]]:
+    """Every heading and text cell of the workbook, with where it is."""
+    for sheet, frame in zip(sheets, tables.values(), strict=True):
+        for position, column in enumerate(frame.columns):
+            where = f"column {str(column)!r} on sheet {sheet!r}"
+            yield f"the heading of {where}", str(column)
+            values = frame.iloc[:, position].tolist()
+            for row, value in enumerate(values, start=FIRST_DATA_ROW):
+                if isinstance(value, str):
+                    yield f"row {row} of {where}", value
+
+
+def prepare_directory(directory: Path) -> Path:
+    """Create ``directory`` if needed and check that a file can be written in it.
+
+    A command that computes for minutes calls this before it starts, so a destination it
+    cannot write fails at once instead of after all the work. A temporary file is created and
+    removed again; nothing is left behind.
+
+    Returns:
+        ``directory``.
+
+    Raises:
+        ExportError: If the directory cannot be created or written.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=directory):
+            pass
+    except OSError as error:
+        raise _export_error(directory, error) from error
+    return directory
+
+
+def _keep_text_as_text(sheet: Worksheet) -> None:
+    """Store every cell that pandas wrote from text as text, with a quote prefix if needed."""
+    for row in sheet.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value.startswith(FORMULA_STARTS):
+                cell.data_type = TEXT_CELL
+                cell.quotePrefix = True
 
 
 def _make_parent(path: Path) -> None:

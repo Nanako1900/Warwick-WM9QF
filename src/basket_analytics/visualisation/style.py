@@ -78,6 +78,15 @@ VALUE_HEADROOM = 1.15
 LABEL_PADDING = 2.0
 """Distance in points between a bar and its value label."""
 
+MAX_LABEL_LENGTH = 25
+"""Longest item name a chart writes in full: the longest name in the real data, "packaged
+fruit/vegetables". A name may have up to 100 characters (``MAX_ITEM_NAME_LENGTH`` in
+validation.py), which would push the bars of CH-1 out of the figure and collapse the circle of
+CH-5; a longer name is cut to this length. Tables keep the full names."""
+
+ELLIPSIS = "\u2026"
+"""Ends a name that :func:`short_label` cut."""
+
 NO_DATA_MESSAGE = "No data to show"
 
 
@@ -160,6 +169,16 @@ def message_chart(
     figure, axes = new_chart(title, x_label, y_label, grid="", size_cm=size_cm)
     show_message(axes, message)
     return figure
+
+
+def short_label(name: str) -> str:
+    """Return ``name`` as a chart writes it, at most :data:`MAX_LABEL_LENGTH` characters long.
+
+    A longer name is cut to that length, with :data:`ELLIPSIS` as its last character.
+    """
+    if len(name) <= MAX_LABEL_LENGTH:
+        return name
+    return name[: MAX_LABEL_LENGTH - len(ELLIPSIS)] + ELLIPSIS
 
 
 def thousands(axis: Axis) -> None:

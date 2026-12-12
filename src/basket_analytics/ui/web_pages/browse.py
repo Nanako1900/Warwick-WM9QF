@@ -145,7 +145,9 @@ def _clear_filters() -> None:
 def _lines_table(config: AppConfig, current: BasketFilter) -> None:
     """One page of the matching lines, with the page picker and the match count."""
     store = repository(config)
-    total = guarded(config, FILTER, {"filter": current}, lambda: store.count_lines(current))
+    total = guarded(
+        config, FILTER, {"filter": current}, lambda: store.count_lines(current), on_render=True
+    )
     if total is None:
         return
     size = config.ui.page_size
@@ -158,11 +160,14 @@ def _lines_table(config: AppConfig, current: BasketFilter) -> None:
         )
     )
     st.caption(wording.page_caption(page, pages, size, total))
+    if total == 0:  # the caption has said so; an empty table would say it again
+        return
     lines = guarded(
         config,
         FILTER,
         {"filter": current, "page": page},
         lambda: store.find_lines(current, limit=size, offset=page_offset(page, size)),
+        on_render=True,
     )
     if lines is not None:
         show_table(frames.lines_frame(lines), "No basket line matches these filters.")

@@ -29,8 +29,9 @@ from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 
+from basket_analytics.algorithms.graph import require_min_weight
 from basket_analytics.algorithms.validation_results import ValidationResult
-from basket_analytics.analytics.algorithm_service import AlgorithmService
+from basket_analytics.analytics.algorithm_service import AlgorithmService, Scope
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.config import AnalyticsSettings
 from basket_analytics.visualisation.network import (
@@ -56,6 +57,7 @@ from basket_analytics.visualisation.style import (
     message_chart,
     new_chart,
     save_figure,
+    short_label,
     show_message,
     thousands,
 )
@@ -115,18 +117,24 @@ class VisualisationService:
         if frame.empty:
             show_message(axes)
             return figure
-        _horizontal_bars(axes, [str(item) for item in frame["item"]], _whole(frame["units"]))
+        names = [short_label(str(item)) for item in frame["item"]]
+        _horizontal_bars(axes, names, _whole(frame["units"]))
         return figure
 
     def monthly_baskets(self) -> Figure:
-        """CH-2: the number of baskets in each month, as a line from zero."""
+        """CH-2: the number of baskets in each month, as a line from zero.
+
+        A month without baskets between the first and the last counts as 0, so that the line
+        does not run straight across it.
+        """
         frame = self._analytics.monthly_baskets()
         figure, axes = new_chart("Baskets per month", "Month", BASKETS_AXIS)
         if frame.empty:
             show_message(axes)
             return figure
-        months = [date.fromisoformat(f"{month}-01") for month in frame["month"]]
-        baskets = _whole(frame["baskets"])
+        counts = dict(zip(frame["month"].astype(str), _whole(frame["baskets"]), strict=True))
+        months = _every_month(min(counts), max(counts))
+        baskets = [counts.get(f"{month:%Y-%m}", 0) for month in months]
         axes.plot(
             # As an array of datetime64: matplotlib draws it on the same date axis as the
             # dates, and its type stubs accept arrays as data but not lists of dates.
@@ -182,10 +190,14 @@ class VisualisationService:
         """CH-5: items bought together in at least ``min_weight`` baskets, on a circle.
 
         Args:
-            min_weight: Smallest number of shared baskets an edge needs to be drawn;
-                ``None`` for ``network_min_weight`` from the configuration.
+            min_weight: Smallest number of shared baskets an edge needs to be drawn, at least
+                1; ``None`` for ``network_min_weight`` from the configuration.
+
+        Raises:
+            InvalidInputError: If ``min_weight`` is below 1, before the data are read.
         """
         threshold = self._settings.network_min_weight if min_weight is None else min_weight
+        require_min_weight(threshold, "min_weight")
         # top_pairs keeps at most k edges; a graph of V items has at most C(V, 2) edges.
         every_edge = math.comb(self._analytics.summary().items, 2)
         edges = self._algorithms.top_pairs(every_edge, threshold)
@@ -220,12 +232,15 @@ class VisualisationService:
         axes.set_xticks(positions, WEEKDAYS)
         return figure
 
-    def observed_vs_shuffled(self, validation: ValidationResult | None) -> Figure:
+    def observed_vs_shuffled(
+        self, validation: ValidationResult | None, scope: Scope = Scope.BASKET
+    ) -> Figure:
         """CH-7: each global indicator over the shuffles, with the real value marked.
 
         Args:
             validation: A result of the permutation null model, computed now or loaded from
                 the validation store; ``None`` gives a figure asking for one.
+            scope: The scope the result was computed at.
         """
         if validation is None:
             return message_chart(
@@ -235,7 +250,7 @@ class VisualisationService:
                 NO_VALIDATION_MESSAGE,
                 (FIGURE_WIDTH_CM, NULL_MODEL_HEIGHT_CM),
             )
-        return draw_observed_vs_shuffled(validation)
+        return draw_observed_vs_shuffled(validation, scope)
 
     @staticmethod
     def save(figure: Figure, path: Path) -> Path:
@@ -256,9 +271,9 @@ class VisualisationService:
 
         Args:
             directory: Target directory; created if missing.
-            validation: The null-model result for CH-7. Without one CH-7 is not drawn, and a
-                CH-7 file already in ``directory`` is left as it is rather than replaced by
-                a chart that only says a result is missing.
+            validation: The basket-level null-model result for CH-7. Without one CH-7 is not
+                drawn, and a CH-7 file already in ``directory`` is left as it is rather than
+                replaced by a chart that only says a result is missing.
 
         Returns:
             Each chart identifier (``"CH-1"`` to ``"CH-7"``) mapped to the file written.
@@ -275,11 +290,16 @@ class VisualisationService:
             "CH-6": self.weekday_baskets,
         }
         if validation is not None:
-            builders["CH-7"] = lambda: draw_observed_vs_shuffled(validation)
+            builders["CH-7"] = lambda: draw_observed_vs_shuffled(validation, Scope.BASKET)
         return {
             chart: save_figure(build(), directory / CHART_FILES[chart])
             for chart, build in builders.items()
         }
+
+
+def _every_month(first: str, last: str) -> list[date]:
+    """The first day of each month from ``first`` to ``last`` (``YYYY-MM``), both included."""
+    return [period.start_time.date() for period in pd.period_range(first, last, freq="M")]
 
 
 def _whole(column: pd.Series) -> list[int]:

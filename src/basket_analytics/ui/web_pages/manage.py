@@ -18,6 +18,7 @@ from basket_analytics.ui import frames, manage_actions
 from basket_analytics.ui.manage_actions import ItemInputs
 from basket_analytics.ui.web_feedback import Params, Plan, confirmation, guarded, show_flash, submit
 from basket_analytics.ui.web_services import current_config, repository, require_data, show_table
+from basket_analytics.validation import MAX_QUANTITY
 
 ADD = "add_line"
 QUANTITY = "update_quantity"
@@ -40,7 +41,9 @@ def render() -> None:
     )
     if not require_data(config):
         return
-    item_ids = guarded(config, "item_list", {}, lambda: repository(config).item_ids())
+    item_ids = guarded(
+        config, "item_list", {}, lambda: repository(config).item_ids(), on_render=True
+    )
     if item_ids is None:
         return
     items = list(item_ids)
@@ -58,7 +61,9 @@ def _add_line_form(config: AppConfig, items: Sequence[str]) -> None:
         member_column, date_column, quantity_column = st.columns(3)
         member = member_column.text_input("Member number", key="add_member")
         day = date_column.text_input("Date (YYYY-MM-DD)", key="add_date")
-        quantity = quantity_column.number_input("Quantity", min_value=1, value=1, key="add_qty")
+        quantity = quantity_column.number_input(
+            "Quantity", min_value=1, max_value=MAX_QUANTITY, value=1, key="add_qty"
+        )
         item = _item_inputs("add", items)
         submitted = st.form_submit_button("Add line", type="primary", key="add_submit")
     _after_form(
@@ -88,7 +93,11 @@ def _choose_basket(config: AppConfig) -> Basket | None:
         st.caption("Enter a basket number to change, replace or delete its lines.")
         return None
     basket = guarded(
-        config, "get_basket", {"basket": number}, lambda: repository(config).get_basket(int(number))
+        config,
+        "get_basket",
+        {"basket": number},
+        lambda: repository(config).get_basket(int(number)),
+        on_render=True,
     )
     if basket is not None:
         st.caption(
@@ -107,7 +116,9 @@ def _line_forms(config: AppConfig, basket: Basket, items: Sequence[str]) -> None
     with quantity_column, st.form(QUANTITY):
         st.markdown("**Change a quantity**")
         line = _line_choice(basket, QUANTITY)
-        amount = st.number_input("New quantity", min_value=1, value=1, key="quantity_value")
+        amount = st.number_input(
+            "New quantity", min_value=1, max_value=MAX_QUANTITY, value=1, key="quantity_value"
+        )
         submitted = st.form_submit_button("Change quantity", key="quantity_submit")
     _after_form(
         config,

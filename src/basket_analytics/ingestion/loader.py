@@ -24,6 +24,14 @@ REQUIRED_COLUMNS = (MEMBER_COLUMN, DATE_COLUMN, ITEM_COLUMN)
 # utf-8-sig also accepts a leading byte-order mark, which spreadsheet programs often add.
 CSV_ENCODING = "utf-8-sig"
 
+OTHER_SEPARATORS = (";", "\t")
+"""Separators some spreadsheet programs use instead of commas (``;`` in many European locales)."""
+
+SEPARATOR_HINT = (
+    "The file must be comma-separated, but its header line contains ';' or a tab: save it "
+    "again as comma-separated values."
+)
+
 
 @dataclass(frozen=True)
 class LoadedData:
@@ -41,13 +49,16 @@ class LoadedData:
     md5: str
 
 
-def require_columns(frame: pd.DataFrame, required: Sequence[str], source: str = "") -> pd.DataFrame:
+def require_columns(
+    frame: pd.DataFrame, required: Sequence[str], source: str = "", hint: str = ""
+) -> pd.DataFrame:
     """Return a copy of ``frame`` with stripped column names, checking required columns exist.
 
     Args:
         frame: The data to check; it is not modified.
         required: Column names that must be present after stripping.
         source: Optional description of the data's origin, used in the error message.
+        hint: Advice added to the message when none of the required columns is present.
 
     Returns:
         A new data frame whose column names have no surrounding whitespace.
@@ -58,7 +69,7 @@ def require_columns(frame: pd.DataFrame, required: Sequence[str], source: str = 
     renamed = frame.rename(columns=lambda name: str(name).strip())
     missing = [name for name in required if name not in renamed.columns]
     if missing:
-        raise MissingColumnsError(missing, source)
+        raise MissingColumnsError(missing, source, hint if len(missing) == len(required) else "")
     return renamed
 
 
@@ -90,14 +101,19 @@ class DataLoader:
         Raises:
             DataLoadError: If the file cannot be opened, is empty, is not UTF-8 text or is
                 not well-formed CSV. The message names the file.
-            MissingColumnsError: If a required column is absent.
+            MissingColumnsError: If a required column is absent; when none is found and the
+                header line holds ``;`` or a tab, the message says the file must be
+                comma-separated.
         """
         try:
             content = path.read_bytes()
         except OSError as error:
             raise DataLoadError(f"Cannot read {path}: {error.strerror}") from error
         frame = _parse_csv(content, path)
-        checked = require_columns(frame, self._required_columns, str(path))
+        header = "".join(str(column) for column in frame.columns)
+        other = any(separator in header for separator in OTHER_SEPARATORS)
+        hint = SEPARATOR_HINT if other else ""
+        checked = require_columns(frame, self._required_columns, str(path), hint)
         # Hash the very bytes that were parsed, so the digest always describes this data.
         md5 = hashlib.md5(content, usedforsecurity=False).hexdigest()
         return LoadedData(frame=checked, source=path, md5=md5)

@@ -3,6 +3,8 @@
 The subcommands reproduce results and generate evidence without opening the dashboard. Each
 one is a handler function in its own ``ui/cli_*.py`` module, registered in
 :data:`SUBCOMMANDS`: adding a subcommand means writing its handler and adding one entry here.
+A subcommand with options of its own (only ``validate --scope``) also names the function that
+adds them to its parser; every handler receives the parsed options, which the others ignore.
 Domain errors are reported as one line on standard error with a non-zero exit status; their
 full traceback goes to the activity log instead.
 """
@@ -23,7 +25,11 @@ from basket_analytics.ui.cli_dashboard import DASHBOARD, run_dashboard
 from basket_analytics.ui.cli_ingest import INGEST, run_ingest
 from basket_analytics.ui.cli_queries import QUERIES, run_queries
 from basket_analytics.ui.cli_summary import SUMMARY, run_summary
-from basket_analytics.ui.cli_validate import VALIDATE, run_validate
+from basket_analytics.ui.cli_validate import (
+    VALIDATE,
+    add_validate_options,
+    run_validate_command,
+)
 
 PROGRAM_NAME = "basket-analytics"
 
@@ -33,43 +39,70 @@ Handler = Callable[[AppConfig, TextIO], int]
 Returns the exit status. Domain errors are raised, not printed: the interface reports them.
 """
 
+OptionsHandler = Callable[[AppConfig, TextIO, argparse.Namespace], int]
+"""A :data:`Handler` that also receives the subcommand's own parsed options."""
+
+
+def _no_options(_parser: argparse.ArgumentParser) -> None:
+    """Add nothing: most subcommands take their settings from the configuration file."""
+
+
+def _without_options(handler: Handler) -> OptionsHandler:
+    """Adapt a handler that takes no options of its own."""
+    return lambda config, stdout, _options: handler(config, stdout)
+
 
 @dataclass(frozen=True)
 class Subcommand:
-    """One entry of the command line: its name, its help text and the function that runs it."""
+    """One entry of the command line: its name, its help text and the function that runs it.
+
+    Attributes:
+        name: What is typed after the program name.
+        description: The help text.
+        handler: Runs the subcommand with the configuration and its parsed options.
+        add_options: Adds the subcommand's own options, if any, to its parser.
+    """
 
     name: str
     description: str
-    handler: Handler
+    handler: OptionsHandler
+    add_options: Callable[[argparse.ArgumentParser], None] = _no_options
 
 
 SUBCOMMANDS = (
-    Subcommand(INGEST, "load, clean and store the dataset; print the report", run_ingest),
-    Subcommand(SUMMARY, "print the overview figures and the item and member rankings", run_summary),
+    Subcommand(
+        INGEST, "load, clean and store the dataset; print the report", _without_options(run_ingest)
+    ),
+    Subcommand(
+        SUMMARY,
+        "print the overview figures and the item and member rankings",
+        _without_options(run_summary),
+    ),
     Subcommand(
         QUERIES,
         "run the named queries and three query plans; save them under <evidence_dir>/sql/",
-        run_queries,
+        _without_options(run_queries),
     ),
     Subcommand(
         VALIDATE,
-        "test the associations against shuffled data; save the result under "
-        "<evidence_dir>/algorithms/ (run it before charts)",
-        run_validate,
+        "test the associations against shuffled data, by basket or (--scope member) by "
+        "member; save the result under <evidence_dir>/algorithms/ (run it before charts)",
+        run_validate_command,
+        add_validate_options,
     ),
     Subcommand(
         CHARTS,
         "save charts CH-1 to CH-7 as PNG files under <evidence_dir>/charts/; CH-7 needs a "
         "validate result for this database",
-        run_charts,
+        _without_options(run_charts),
     ),
     Subcommand(
         BENCHMARK,
         "time the graph, the heap and the SQL lookups and pair query at several data sizes; "
         "save the results under <evidence_dir>/algorithms/ and <evidence_dir>/sql/",
-        run_benchmark,
+        _without_options(run_benchmark),
     ),
-    Subcommand(DASHBOARD, "start the Streamlit dashboard", run_dashboard),
+    Subcommand(DASHBOARD, "start the Streamlit dashboard", _without_options(run_dashboard)),
 )
 """Every subcommand, in the order ``--help`` lists them."""
 
@@ -87,8 +120,8 @@ class CommandLineInterface:
         self._stdout = stdout if stdout is not None else sys.stdout
         self._stderr = stderr if stderr is not None else sys.stderr
         self._parser = _build_parser(SUBCOMMANDS)
-        self._handlers: Mapping[str, Handler] = {
-            subcommand.name: subcommand.handler for subcommand in SUBCOMMANDS
+        self._subcommands: Mapping[str, Subcommand] = {
+            subcommand.name: subcommand for subcommand in SUBCOMMANDS
         }
 
     def run(self, argv: Sequence[str] | None = None) -> int:
@@ -107,7 +140,8 @@ class CommandLineInterface:
         config_path: Path | None = arguments.config
         command: str = arguments.command
         try:
-            return self._handlers[command](AppConfig.load(config_path), self._stdout)
+            handler = self._subcommands[command].handler
+            return handler(AppConfig.load(config_path), self._stdout, arguments)
         except BasketSystemError as error:
             self._stderr.write(f"Error: {message_of(error)}\n")
             return EXIT_FAILURE
@@ -131,7 +165,11 @@ def _build_parser(subcommands: Sequence[Subcommand]) -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for subcommand in subcommands:
-        commands.add_parser(subcommand.name, help=subcommand.description)
+        subcommand.add_options(
+            commands.add_parser(
+                subcommand.name, help=subcommand.description, description=subcommand.description
+            )
+        )
     return parser
 
 

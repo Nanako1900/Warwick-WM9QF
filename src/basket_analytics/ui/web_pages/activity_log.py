@@ -41,9 +41,14 @@ def render() -> None:
         "read_activity_log",
         {"limit": limit},
         lambda: read_recent_records(log_file, int(limit)),
+        on_render=True,
     )
     if records is not None:
-        show_table(frames.records_frame(records), "Nothing has been recorded yet.")
+        show_table(
+            frames.records_frame(records),
+            "Nothing has been recorded yet.",
+            fitted=frames.RECORD_FITTED_COLUMNS,
+        )
 
 
 render()

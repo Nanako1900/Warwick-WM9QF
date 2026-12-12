@@ -20,6 +20,23 @@ from typing import Self
 
 from basket_analytics.exceptions import InvalidInputError, RecordNotFoundError
 
+MIN_EDGE_WEIGHT = 1
+"""The lightest an edge can be; a smaller minimum co-occurrence is an error, not "every edge"."""
+
+
+def require_min_weight(value: int, name: str) -> None:
+    """Reject a minimum co-occurrence below :data:`MIN_EDGE_WEIGHT`.
+
+    Args:
+        value: The minimum given by the caller.
+        name: The parameter's name, used in the message.
+
+    Raises:
+        InvalidInputError: If ``value`` is below :data:`MIN_EDGE_WEIGHT`.
+    """
+    if value < MIN_EDGE_WEIGHT:
+        raise InvalidInputError(f"{name} must be at least {MIN_EDGE_WEIGHT}, got {value}.")
+
 
 @dataclass(frozen=True)
 class Edge:
@@ -151,15 +168,23 @@ class CooccurrenceGraph:
         self._row(item)
         return self._item_baskets[item]
 
-    def edges(self, min_weight: int = 1) -> Iterator[Edge]:
-        """Yield every edge whose weight is at least ``min_weight`` exactly once; O(V + E).
+    def edges(self, min_weight: int = MIN_EDGE_WEIGHT) -> Iterator[Edge]:
+        """Every edge whose weight is at least ``min_weight``, each exactly once; O(V + E).
 
         Args:
-            min_weight: Smallest weight to include. Values below 1 include every edge.
+            min_weight: Smallest weight to include; :data:`MIN_EDGE_WEIGHT` includes every
+                edge.
 
-        Yields:
-            Edges with ``first`` alphabetically before ``second``.
+        Returns:
+            An iterator over edges with ``first`` alphabetically before ``second``.
+
+        Raises:
+            InvalidInputError: At once, if ``min_weight`` is below :data:`MIN_EDGE_WEIGHT`.
         """
+        require_min_weight(min_weight, "min_weight")
+        return self._edges(min_weight)
+
+    def _edges(self, min_weight: int) -> Iterator[Edge]:
         for first, row in self._adjacency.items():
             for second, weight in row.items():
                 if first < second and weight >= min_weight:
@@ -181,11 +206,12 @@ class CooccurrenceGraph:
             itself is included with distance 0.
 
         Raises:
-            InvalidInputError: If ``max_hops`` is negative.
+            InvalidInputError: If ``max_hops`` is negative or ``min_weight`` is below 1.
             RecordNotFoundError: If ``start`` is not in the graph.
         """
         if max_hops < 0:
             raise InvalidInputError(f"The number of hops must be 0 or more, got {max_hops}.")
+        require_min_weight(min_weight, "min_weight")
         self._row(start)
         hops = {start: 0}
         queue = deque([start])

@@ -1,9 +1,11 @@
 """Activity log: when something was done, with what, and how it ended (EXT-3).
 
 Each record is one line: timestamp, level, operation name, a parameter summary and the
-result. Failures additionally carry the full traceback on the following lines. Member
-numbers in the dataset are pseudonymous, so the log contains no personal data, and paths
-under the working directory are written relative to it (:mod:`basket_analytics.paths`).
+result. A failure of the system additionally carries the full traceback on the following
+lines; a refused request (an invalid value, a refused statement, no data yet) does not. Member
+numbers in the dataset are pseudonymous, so the log contains no personal data; paths under
+the working directory are written relative to it, and the other directories that would name
+the user are shortened too (:mod:`basket_analytics.paths`).
 
 :func:`read_recent_records` reads the newest records back for the dashboard's Activity log
 page, leaving the tracebacks in the file.
@@ -20,20 +22,32 @@ from pathlib import Path
 from basket_analytics.exceptions import (
     ConfigError,
     InvalidInputError,
+    MissingColumnsError,
+    NoDataError,
+    QueryError,
     RecordConflictError,
     RecordNotFoundError,
 )
-from basket_analytics.paths import relative_paths
+from basket_analytics.paths import short_paths
 
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 DEFAULT_MAX_BYTES = 1_000_000
 DEFAULT_BACKUP_COUNT = 3
 MAX_PARAMS_LENGTH = 300
 LOGGER_NAME = "basket_analytics.activity"
-REFUSED_REQUESTS = (InvalidInputError, RecordNotFoundError, RecordConflictError)
-"""Errors that refuse what the user asked for: an invalid value, a record that does not
-exist, or a change that would break a uniqueness rule. The system worked as designed, so they
-are logged as warnings; every other failure is an error."""
+REFUSED_REQUESTS = (
+    InvalidInputError,
+    RecordNotFoundError,
+    RecordConflictError,
+    QueryError,
+    NoDataError,
+    MissingColumnsError,
+)
+"""Errors that refuse what the user asked for, or follow from a mistake of theirs: an invalid
+value, a record that does not exist, a change that would break a uniqueness rule, a statement
+the SQL page refuses, a command run before any data were loaded, or a file without the
+required columns. The system worked as designed, so they are logged as warnings without a
+traceback; every other failure is an error and keeps its traceback."""
 _TRUNCATION_MARK = "..."
 _NO_PARAMS = "-"
 _LOG_ENCODING = "utf-8"
@@ -72,15 +86,17 @@ class ActivityRecord:
 
 
 class _RelativePathFormatter(logging.Formatter):
-    """Formats records as :data:`LOG_FORMAT`, with paths under the working directory relative.
+    """Formats records as :data:`LOG_FORMAT`, with no absolute path of the user's directories.
 
     The whole text is shortened, the traceback of a failure included, because the exception
-    messages in it name files by their absolute path.
+    messages and the frames in it name files by their absolute path: paths under the working
+    directory become relative, and the environment, the Python installation and the home
+    directory become placeholders (:func:`~basket_analytics.paths.short_paths`).
     """
 
     def format(self, record: logging.LogRecord) -> str:
-        """Format ``record``, then show the paths in it relative to the working directory."""
-        return relative_paths(super().format(record))
+        """Format ``record``, then shorten every path in it."""
+        return short_paths(super().format(record))
 
 
 class ActivityLogger:
@@ -132,11 +148,11 @@ class ActivityLogger:
     def record_failure(
         self, operation: str, error: BaseException, params: Mapping[str, object] | None = None
     ) -> None:
-        """Record an operation that failed, including the exception's traceback.
+        """Record an operation that failed; a failure of the system with its traceback.
 
-        A refused request (:data:`REFUSED_REQUESTS`) is recorded as a warning, any other
-        failure as an error; both say ``result=failure``. The command line and the dashboard
-        both record through here, so they use the same levels.
+        A refused request (:data:`REFUSED_REQUESTS`) is recorded as a warning without a
+        traceback, any other failure as an error with one; both say ``result=failure``. The
+        command line and the dashboard both record through here, so they use the same levels.
 
         Args:
             operation: Short name of the operation.
@@ -144,9 +160,11 @@ class ActivityLogger:
             params: The inputs that matter for reproducing the operation.
         """
         reason = f"{type(error).__name__}: {error}"
-        level = logging.WARNING if isinstance(error, REFUSED_REQUESTS) else logging.ERROR
         record = _format_record(operation, params, "failure", reason)
-        self._logger.log(level, record, exc_info=error)
+        if isinstance(error, REFUSED_REQUESTS):
+            self._logger.warning(record)
+        else:
+            self._logger.error(record, exc_info=error)
 
     def close(self) -> None:
         """Flush and close the log file."""

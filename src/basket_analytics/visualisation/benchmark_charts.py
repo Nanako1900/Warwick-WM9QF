@@ -5,12 +5,14 @@ under ``<evidence_dir>/algorithms/`` for the report's appendix; they are not amo
 CH-1 to CH-7 that the ``charts`` subcommand and the dashboard show.
 
 - :func:`graph_vs_sql_chart`: seconds against the number of baskets for building the graph,
-  for building it and ranking the top k pairs, and for the SQL self-join Q08 that answers the
+  for building it from baskets already in memory and ranking the top k pairs, for the same
+  after reading the baskets from the database, and for the SQL self-join Q08 that answers the
   same question from the tables. Linear axes from zero, so linear growth is a straight line
   through the origin.
 - :func:`heap_vs_sort_chart`: the bounded heap against a full sort, time above and peak memory
-  below, against the number of candidates. Both axes are logarithmic because the candidates
-  span four orders of magnitude.
+  below, against the number of candidates, once for each order of the candidates (random, and
+  ascending, the heap's worst case). Both axes are logarithmic because the candidates span four
+  orders of magnitude.
 
 The in-memory methods are drawn in the data colour and the method they are compared with in
 the comparison colour, and every series also has its own line style and marker, so no series
@@ -29,6 +31,7 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 
+from basket_analytics.algorithms.benchmark import ASCENDING_ORDER, RANDOM_ORDER, TopKTiming
 from basket_analytics.analytics.benchmark_service import BenchmarkReport
 from basket_analytics.visualisation.style import (
     COMPARISON_COLOUR,
@@ -45,8 +48,14 @@ from basket_analytics.visualisation.style import (
     thousands,
 )
 
-HEAP_VS_SORT_HEIGHT_CM = 10.0
-"""Printed height of the heap-versus-sort chart: two panels stacked at the 8 cm print width."""
+HEAP_VS_SORT_HEIGHT_CM = 11.0
+"""Printed height of the heap-versus-sort chart: two panels stacked at the 8 cm print width,
+with the legend of its four series below them."""
+
+LEGEND_BELOW = "outside lower center"
+"""Where the heap-versus-sort legend goes: under both panels, where it covers no line."""
+
+LEGEND_COLUMNS = 2
 
 BASKET_TICK_INTERVALS = 4
 """Most intervals between ticks on the baskets axis, so six-digit tick labels never collide."""
@@ -66,13 +75,25 @@ class LineLook:
 
 GRAPH_BUILD_LOOK = LineLook(DATA_COLOUR, "-", "o")
 GRAPH_RANKING_LOOK = LineLook(DATA_COLOUR, "--", "s")
+GRAPH_WITH_READ_LOOK = LineLook(DATA_COLOUR, "-.", "D")
 SQL_LOOK = LineLook(COMPARISON_COLOUR, ":", "^")
 HEAP_LOOK = LineLook(DATA_COLOUR, "-", "o")
 SORT_LOOK = LineLook(COMPARISON_COLOUR, "--", "s")
+HEAP_ASCENDING_LOOK = LineLook(DATA_COLOUR, "-.", "D")
+SORT_ASCENDING_LOOK = LineLook(COMPARISON_COLOUR, ":", "^")
+ORDER_LOOKS = {
+    RANDOM_ORDER: (HEAP_LOOK, SORT_LOOK),
+    ASCENDING_ORDER: (HEAP_ASCENDING_LOOK, SORT_ASCENDING_LOOK),
+}
+"""The heap's and the sort's look for each order of the candidates."""
 
 
 def graph_vs_sql_chart(report: BenchmarkReport) -> Figure:
-    """Seconds against baskets: the graph build, the graph with its top k, and Q08."""
+    """Seconds against baskets: the graph build, the graph with its top k, and Q08.
+
+    The graph with its top k is drawn twice: from baskets already in memory, and with the time
+    to read them from the database added, which is what Q08, starting from the tables, saves.
+    """
     k, repeats = report.settings.top_k, report.settings.repeats
     figure, axes = new_chart(
         f"Top {k} item pairs: graph vs SQL", "Baskets", f"Seconds (best of {repeats} runs)"
@@ -93,8 +114,15 @@ def graph_vs_sql_chart(report: BenchmarkReport) -> Figure:
         axes,
         sizes,
         [row.graph.seconds for row in scales],
-        f"Graph: build, rank top {k}",
+        f"Graph: build, top {k} (in memory)",
         GRAPH_RANKING_LOOK,
+    )
+    _plot(
+        axes,
+        sizes,
+        [row.read_seconds + row.graph.seconds for row in scales],
+        f"Graph: read from database, build, top {k}",
+        GRAPH_WITH_READ_LOOK,
     )
     _plot(axes, sizes, [row.sql.seconds for row in scales], f"SQL: Q08 top {k}", SQL_LOOK)
     axes.set_xlim(left=0)
@@ -123,16 +151,33 @@ def heap_vs_sort_chart(report: BenchmarkReport) -> Figure:
         show_message(time_axes)
         show_message(memory_axes)
         return figure
-    counts = [row.candidates for row in rows]
-    _plot(time_axes, counts, [row.heap_seconds for row in rows], "Bounded heap", HEAP_LOOK)
-    _plot(time_axes, counts, [row.sort_seconds for row in rows], "Full sort", SORT_LOOK)
-    _plot(memory_axes, counts, [row.heap_peak_bytes for row in rows], "Bounded heap", HEAP_LOOK)
-    _plot(memory_axes, counts, [row.sort_peak_bytes for row in rows], "Full sort", SORT_LOOK)
+    for order in dict.fromkeys(row.order for row in rows):
+        _plot_order(time_axes, memory_axes, order, [row for row in rows if row.order == order])
     for axes in (time_axes, memory_axes):
         axes.set_xscale("log")
         axes.set_yscale("log")
-    _legend(time_axes)
+    handles, labels = time_axes.get_legend_handles_labels()
+    figure.legend(
+        handles,
+        labels,
+        loc=LEGEND_BELOW,
+        ncols=LEGEND_COLUMNS,
+        fontsize=NOTE_SIZE,
+        frameon=False,
+        labelcolor=TEXT_COLOUR,
+    )
     return figure
+
+
+def _plot_order(time_axes: Axes, memory_axes: Axes, order: str, rows: Sequence[TopKTiming]) -> None:
+    """The heap and the sort with the candidates in one order, in both panels."""
+    heap_look, sort_look = ORDER_LOOKS.get(order, (HEAP_LOOK, SORT_LOOK))
+    counts = [row.candidates for row in rows]
+    heap, sort = f"Heap, {order} order", f"Sort, {order} order"
+    _plot(time_axes, counts, [row.heap_seconds for row in rows], heap, heap_look)
+    _plot(time_axes, counts, [row.sort_seconds for row in rows], sort, sort_look)
+    _plot(memory_axes, counts, [row.heap_peak_bytes for row in rows], heap, heap_look)
+    _plot(memory_axes, counts, [row.sort_peak_bytes for row in rows], sort, sort_look)
 
 
 def _plot(axes: Axes, x: Sequence[float], y: Sequence[float], label: str, look: LineLook) -> None:

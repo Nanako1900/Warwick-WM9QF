@@ -7,6 +7,7 @@ loaded from the CSV.
 """
 
 import re
+import unicodedata
 from datetime import date, datetime
 
 from basket_analytics.exceptions import InvalidInputError
@@ -17,7 +18,28 @@ SQLITE_MAX_INTEGER = 2**63 - 1
 MAX_ITEM_NAME_LENGTH = 100
 """Upper bound on item-name length; the longest name in the dataset has 25 characters."""
 
+MAX_QUANTITY = 1_000
+"""Largest quantity of one basket line: one item for one member on one day.
+
+The real data hold at most 4 of an item in a basket, and a thousand units of one item in a
+single supermarket shopping trip is already implausible, so no real line is refused. The limit
+matters because every unit becomes a raw row when the null model shuffles the data
+(``AlgorithmService.validate_associations``): without it one line typed with a huge quantity
+could need more rows than memory holds, and repeated additions could overflow SQLite's integer.
+``storage/schema.sql`` enforces the same limit with a ``CHECK`` constraint, written there as the
+literal 1000."""
+
 ISO_DATE_FORMAT = "%Y-%m-%d"
+
+ITEM_SEPARATOR = ";"
+"""Joins the item names of one basket in the AI-ready transaction list, so no name holds it."""
+
+CONTROL_CATEGORY = "Cc"
+"""Unicode category of control characters, which an Excel sheet cannot hold."""
+
+DATE_FORMAT_PROBE = date(2015, 7, 21)
+"""A date whose day, month and year all differ from those ``strptime`` fills in by itself
+(1 January 1900), so a format that leaves one of them out cannot read it back."""
 
 _DIGITS = re.compile(r"[0-9]+")
 _WHITESPACE_RUN = re.compile(r"\s+")
@@ -54,6 +76,36 @@ def normalise_item_name(name: str) -> str:
     return _WHITESPACE_RUN.sub(" ", name.strip()).lower()
 
 
+def has_forbidden_character(name: str) -> bool:
+    """Whether an item name holds a control character or :data:`ITEM_SEPARATOR`.
+
+    Tabs and line breaks are not counted: :func:`normalise_item_name` turns them into spaces.
+    Such a name could not be written to an Excel sheet, or would make the AI-ready transaction
+    list ambiguous, so neither the cleaner nor :class:`InputValidator` lets it through.
+    """
+    return any(
+        char == ITEM_SEPARATOR or unicodedata.category(char) == CONTROL_CATEGORY for char in name
+    )
+
+
+def check_date_format(date_format: str) -> None:
+    """Check that a ``strptime`` format writes and reads back a whole calendar date.
+
+    :data:`DATE_FORMAT_PROBE` is written with the format and read back with it; a format with
+    an unknown directive, or without the day, the month or the year, fails.
+
+    Raises:
+        InvalidInputError: If the format cannot hold a whole date.
+    """
+    problem = f"{date_format!r} is not a date format with day, month and year"
+    try:
+        read_back = datetime.strptime(DATE_FORMAT_PROBE.strftime(date_format), date_format)
+    except ValueError as error:
+        raise InvalidInputError(f"{problem}: {error}.") from error
+    if read_back.date() != DATE_FORMAT_PROBE:
+        raise InvalidInputError(f"{problem}: it does not read back the date it writes.")
+
+
 class InputValidator:
     """Checks and normalises values entered by a user before they reach the services.
 
@@ -67,8 +119,14 @@ class InputValidator:
         return _positive_int(value, "Member number")
 
     def validate_quantity(self, value: str | int) -> int:
-        """Return a quantity as an integer of at least 1."""
-        return _positive_int(value, "Quantity")
+        """Return a quantity as a whole number from 1 to :data:`MAX_QUANTITY`."""
+        quantity = None if isinstance(value, bool) else _parse_whole(value)
+        if quantity is None or quantity > MAX_QUANTITY:
+            raise InvalidInputError(
+                f"Quantity must be a whole number from 1 to {MAX_QUANTITY:,} (the largest "
+                f"quantity of one basket line), got {value!r}."
+            )
+        return quantity
 
     def validate_top_k(self, value: str | int) -> int:
         """Return the number of results to show (k) as an integer of at least 1."""
@@ -91,6 +149,11 @@ class InputValidator:
         normalised = normalise_item_name(value)
         if not normalised:
             raise InvalidInputError("Item name must not be empty.")
+        if has_forbidden_character(normalised):
+            raise InvalidInputError(
+                f"Item name must not contain a control character or '{ITEM_SEPARATOR}', which "
+                f"separates the items of a basket in the exports; got {value!r}."
+            )
         if len(normalised) > MAX_ITEM_NAME_LENGTH:
             raise InvalidInputError(
                 f"Item name must be at most {MAX_ITEM_NAME_LENGTH} characters long, "
@@ -100,12 +163,14 @@ class InputValidator:
 
 
 def _positive_int(value: str | int, label: str) -> int:
-    if isinstance(value, bool):
-        parsed = None
-    elif isinstance(value, int):
-        parsed = value if 1 <= value <= SQLITE_MAX_INTEGER else None
-    else:
-        parsed = parse_positive_int(value)
+    parsed = None if isinstance(value, bool) else _parse_whole(value)
     if parsed is None:
         raise InvalidInputError(f"{label} must be a positive whole number, got {value!r}.")
     return parsed
+
+
+def _parse_whole(value: str | int) -> int | None:
+    """A whole number from 1 to :data:`SQLITE_MAX_INTEGER`, or ``None``; not for booleans."""
+    if isinstance(value, int):
+        return value if 1 <= value <= SQLITE_MAX_INTEGER else None
+    return parse_positive_int(value)

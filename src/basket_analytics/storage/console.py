@@ -13,17 +13,24 @@ restricted connection.
 
 Every failure of the statement itself, whether rejected by the authorizer, stopped by the
 time or size limit, a syntax or binding error or a second statement, is raised as
-:class:`QueryError` with the driver's or SQLite's own message in it. No ``sqlite3`` exception
-leaves this module.
+:class:`QueryError` with the driver's or SQLite's own message in it. A failure of the database
+itself (locked by another program, unreadable, full) is raised as :class:`StorageError`. No
+``sqlite3`` exception leaves this module.
 """
 
+import math
 import sqlite3
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 
-from basket_analytics.exceptions import InvalidInputError, QueryError
+from basket_analytics.exceptions import InvalidInputError, QueryError, StorageError
 from basket_analytics.models import ConsoleResult, SqlValue
-from basket_analytics.storage.database import MAX_VALUE_BYTES, DatabaseManager
+from basket_analytics.storage.database import (
+    MAX_VALUE_BYTES,
+    DatabaseManager,
+    failure_message,
+    is_database_failure,
+)
 from basket_analytics.storage.queries import QueryLibrary
 
 Parameters = Mapping[str, SqlValue] | Sequence[SqlValue]
@@ -37,12 +44,15 @@ _NO_PARAMETERS: tuple[SqlValue, ...] = ()
 def _translate_query_errors(timeout_secs: float) -> Generator[None, None, None]:
     """Re-raise what the driver raises for a statement as :class:`QueryError`.
 
-    Domain exceptions, such as the ``StorageError`` for a database that does not exist yet,
-    pass through unchanged.
+    A failure of the database itself, such as a lock held by another program, is not the
+    statement's fault and becomes a :class:`StorageError` instead. Domain exceptions, such as
+    the one for a database that does not exist yet, pass through unchanged.
     """
     try:
         yield
     except sqlite3.Error as error:
+        if is_database_failure(error):
+            raise StorageError(failure_message("Running the query", error)) from error
         raise QueryError(_describe(error, timeout_secs)) from error
     except (OverflowError, UnicodeEncodeError) as error:
         # Raised by the driver before SQLite sees anything: an integer parameter too large for
@@ -84,12 +94,15 @@ class SqlConsole:
             timeout_secs: Time limit per statement in seconds (``ui.sql_timeout_secs``).
 
         Raises:
-            InvalidInputError: If a limit is not positive.
+            InvalidInputError: If a limit is not positive, or the time limit is not a finite
+                number (with ``nan`` the deadline would never be reached).
         """
         if row_limit < 1:
             raise InvalidInputError(f"row_limit must be at least 1, got {row_limit}")
-        if timeout_secs <= 0:
-            raise InvalidInputError(f"timeout_secs must be greater than 0, got {timeout_secs}")
+        if not math.isfinite(timeout_secs) or timeout_secs <= 0:
+            raise InvalidInputError(
+                f"timeout_secs must be a finite number greater than 0, got {timeout_secs}"
+            )
         self._database = database
         self._row_limit = row_limit
         self._timeout_secs = timeout_secs

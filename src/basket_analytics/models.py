@@ -117,6 +117,8 @@ class CleaningReport:
         missing_values: Rows quarantined because a required value was empty.
         invalid_members: Rows quarantined because the member number was not a positive integer.
         invalid_dates: Rows quarantined because the date did not match the expected format.
+        invalid_items: Rows quarantined because the item name held a control character or
+            the basket separator ``;``.
         duplicate_groups: (member, date, item) groups that occurred more than once.
         merged_duplicates: Rows removed by merging duplicates into a quantity.
         normalised_names: ``(original, normalised)`` pairs for every item name that changed.
@@ -129,6 +131,7 @@ class CleaningReport:
     missing_values: int
     invalid_members: int
     invalid_dates: int
+    invalid_items: int
     duplicate_groups: int
     merged_duplicates: int
     normalised_names: tuple[tuple[str, str], ...]
@@ -137,7 +140,7 @@ class CleaningReport:
     @property
     def rejected_rows(self) -> int:
         """Total number of quarantined rows."""
-        return self.missing_values + self.invalid_members + self.invalid_dates
+        return self.missing_values + self.invalid_members + self.invalid_dates + self.invalid_items
 
     @property
     def units(self) -> int:

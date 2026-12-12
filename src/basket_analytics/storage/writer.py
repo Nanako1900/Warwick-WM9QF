@@ -14,9 +14,9 @@ import pandas as pd
 
 from basket_analytics.exceptions import (
     InvalidInputError,
-    MissingColumnsError,
     RecordConflictError,
     RecordNotFoundError,
+    StorageError,
 )
 from basket_analytics.ingestion.cleaner import (
     BASKET_DATE,
@@ -28,7 +28,7 @@ from basket_analytics.ingestion.cleaner import (
 from basket_analytics.models import BasketLine, ImportRun, ImportRunInfo
 from basket_analytics.storage.database import DatabaseManager, translate_errors
 from basket_analytics.storage.reader import line_from_row
-from basket_analytics.validation import InputValidator
+from basket_analytics.validation import MAX_QUANTITY, InputValidator
 
 DEFAULT_QUANTITY = 1
 
@@ -106,12 +106,19 @@ class BasketWriter:
     def replace_all(self, clean_df: pd.DataFrame, run_info: ImportRunInfo) -> ImportRun:
         """Replace all basket data with ``clean_df`` and record the import, atomically.
 
-        In one transaction the four data tables are emptied and refilled and one row is
-        added to ``import_runs``; if anything fails, the database is left exactly as it was.
-        Item and basket identifiers are assigned in sorted order (items by name, baskets by
-        date then member), so importing the same data twice gives identical tables.
-        ``ANALYZE`` runs after the commit. The database file itself is never replaced, so
-        ``instance_id`` survives; manual edits made since the last import are lost.
+        In one transaction the database file and its schema are created or brought up to
+        date (:meth:`DatabaseManager.replacing`), the four data tables are emptied and
+        refilled and one row is added to ``import_runs``; if anything fails, the database is
+        left exactly as it was. Item and basket identifiers are assigned in sorted order (items
+        by name, baskets by date then member), so importing the same data twice gives
+        identical tables. ``ANALYZE`` runs after the commit. The database file itself is never
+        replaced, so ``instance_id`` survives; manual edits made since the last import are
+        lost.
+
+        Every check of ``clean_df`` and ``run_info`` guards against a fault of the program,
+        not of the user: the cleaner writes every column, as whole numbers and text the
+        schema accepts, and the pipeline counts the lines. Each failure is therefore a
+        :class:`StorageError`, recorded in the activity log with its traceback.
 
         Args:
             clean_df: Cleaned basket lines with the columns of ``CLEAN_COLUMNS``.
@@ -121,18 +128,20 @@ class BasketWriter:
             The stored import record, with its ``run_id``.
 
         Raises:
-            MissingColumnsError: If ``clean_df`` lacks a required column.
-            InvalidInputError: If a value has the wrong type or ``run_info`` does not match.
-            RecordConflictError: If the data violates a database constraint.
-            StorageError: If the database cannot be written.
+            StorageError: If ``clean_df`` lacks a column, holds a malformed value or a line
+                the database's constraints refuse, ``run_info`` does not match it, or the
+                database cannot be written (or was made by a newer version of the program).
         """
         rows = _rows_from_frame(clean_df)
         if run_info.basket_lines != len(rows.lines):
-            raise InvalidInputError(
+            raise StorageError(
                 f"run_info.basket_lines is {run_info.basket_lines} but the data has "
                 f"{len(rows.lines)} lines"
             )
-        with translate_errors("Importing the cleaned data"), self._database.transaction() as db:
+        with (
+            translate_errors("Importing the cleaned data", conflict=StorageError),
+            self._database.replacing() as db,
+        ):
             for statement in _CLEAR_TABLES:
                 db.execute(statement)
             db.executemany(_INSERT_MEMBER, rows.members)
@@ -154,7 +163,8 @@ class BasketWriter:
         """Add ``quantity`` of an item to a member's basket for a day.
 
         The member, the item and the basket are created if they do not exist yet. If the
-        basket already holds the item, the quantities are added together.
+        basket already holds the item, the quantities are added together, as long as the total
+        stays within :data:`~basket_analytics.validation.MAX_QUANTITY`.
 
         Args:
             member_id: A positive member number.
@@ -166,7 +176,8 @@ class BasketWriter:
             The stored line, with its total quantity.
 
         Raises:
-            InvalidInputError: If a value is not valid.
+            InvalidInputError: If a value is not valid, or the line would hold more than
+                :data:`~basket_analytics.validation.MAX_QUANTITY`.
             StorageError: If the database does not exist or cannot be written.
         """
         member = _VALIDATOR.validate_member_id(member_id)
@@ -178,6 +189,7 @@ class BasketWriter:
             db.execute(_ENSURE_BASKET, (member, day))
             basket_id = db.execute(_SELECT_BASKET_ID, (member, day)).fetchone()[0]
             item_id = _ensure_item(db, name)
+            _refuse_overfull_line(db, basket_id, item_id, name, amount)
             db.execute(_ADD_TO_LINE, (basket_id, item_id, amount))
             return line_from_row(db.execute(_SELECT_LINE, (basket_id, item_id)).fetchone())
 
@@ -185,7 +197,8 @@ class BasketWriter:
         """Set the quantity of one basket line; to remove a line, delete it instead.
 
         Raises:
-            InvalidInputError: If ``quantity`` is less than 1.
+            InvalidInputError: If ``quantity`` is not from 1 to
+                :data:`~basket_analytics.validation.MAX_QUANTITY`.
             RecordNotFoundError: If the basket has no such item.
             StorageError: If the database cannot be written.
         """
@@ -199,13 +212,15 @@ class BasketWriter:
 
         Only this line changes; other baskets with the old item are untouched. The new item
         is created if it does not exist. If the basket already holds the new item, the two
-        quantities are merged into one line.
+        quantities are merged into one line, as long as the total stays within
+        :data:`~basket_analytics.validation.MAX_QUANTITY`.
 
         Returns:
             The line now holding the new item.
 
         Raises:
-            InvalidInputError: If the new name is not valid.
+            InvalidInputError: If the new name is not valid, or the merged line would hold
+                more than :data:`~basket_analytics.validation.MAX_QUANTITY`.
             RecordNotFoundError: If the basket has no item ``item_id``.
             StorageError: If the database cannot be written.
         """
@@ -216,6 +231,7 @@ class BasketWriter:
                 raise _missing_line(basket_id, item_id)
             new_item_id = _ensure_item(db, name)
             if new_item_id != item_id:
+                _refuse_overfull_line(db, basket_id, new_item_id, name, row[0])
                 db.execute(_DELETE_LINE, (basket_id, item_id))
                 db.execute(_ADD_TO_LINE, (basket_id, new_item_id, row[0]))
             return line_from_row(db.execute(_SELECT_LINE, (basket_id, new_item_id)).fetchone())
@@ -280,6 +296,23 @@ def _ensure_item(db: sqlite3.Connection, name: str) -> int:
     return int(db.execute(_SELECT_ITEM_ID, (name,)).fetchone()[0])
 
 
+def _refuse_overfull_line(
+    db: sqlite3.Connection, basket_id: int, item_id: int, name: str, adding: int
+) -> None:
+    """Refuse to add ``adding`` units to a line if it would then hold more than the limit.
+
+    The database's ``CHECK`` constraint would refuse it too, but its message only quotes the
+    constraint; this one says what the line holds and what the limit is.
+    """
+    row = db.execute(_SELECT_QUANTITY, (basket_id, item_id)).fetchone()
+    held = 0 if row is None else int(row[0])
+    if held + adding > MAX_QUANTITY:
+        raise InvalidInputError(
+            f"Basket {basket_id} already holds {held:,} of {name!r}; adding {adding:,} would make "
+            f"{held + adding:,}, but one basket line may hold at most {MAX_QUANTITY:,}."
+        )
+
+
 def _missing_line(basket_id: int, item_id: int) -> RecordNotFoundError:
     return RecordNotFoundError(f"Basket {basket_id} has no item {item_id}.")
 
@@ -287,7 +320,8 @@ def _missing_line(basket_id: int, item_id: int) -> RecordNotFoundError:
 def _rows_from_frame(clean_df: pd.DataFrame) -> _ImportRows:
     missing = [column for column in CLEAN_COLUMNS if column not in clean_df.columns]
     if missing:
-        raise MissingColumnsError(missing, "the cleaned data")
+        names = ", ".join(repr(column) for column in missing)
+        raise StorageError(f"The cleaned data lacks the column(s) {names}.")
     try:
         # tolist() yields plain Python values; sqlite3 cannot bind numpy scalars.
         member_ids = [int(value) for value in clean_df[MEMBER_ID].tolist()]
@@ -295,7 +329,7 @@ def _rows_from_frame(clean_df: pd.DataFrame) -> _ImportRows:
         names = [str(value) for value in clean_df[ITEM_NAME].tolist()]
         quantities = [int(value) for value in clean_df[QUANTITY].tolist()]
     except (TypeError, ValueError) as error:
-        raise InvalidInputError(f"The cleaned data contains a malformed value: {error}") from error
+        raise StorageError(f"The cleaned data contains a malformed value: {error}") from error
     item_ids = {name: item_id for item_id, name in enumerate(sorted(set(names)), start=1)}
     basket_keys = sorted(set(zip(dates, member_ids, strict=True)))
     basket_ids = {key: basket_id for basket_id, key in enumerate(basket_keys, start=1)}

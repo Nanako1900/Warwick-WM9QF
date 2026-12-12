@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import combinations
 
-from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
+from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge, require_min_weight
 from basket_analytics.algorithms.heap import RankKey, top_k
 from basket_analytics.algorithms.metrics import ConfidenceMetric, LiftMetric, RankingMetric
 from basket_analytics.models import Recommendation
@@ -87,8 +87,9 @@ def recommend(
 
     Raises:
         RecordNotFoundError: If the item is not in the graph.
-        InvalidInputError: If ``k`` is negative.
+        InvalidInputError: If ``k`` is negative or ``min_pair_count`` is below 1.
     """
+    require_min_weight(min_pair_count, "min_pair_count")
     total = graph.basket_count
     baskets_x = graph.item_baskets(item)
     candidates: list[_Candidate] = []
@@ -112,8 +113,9 @@ def top_pairs(graph: CooccurrenceGraph, k: int, min_weight: int = 1) -> list[Edg
     """The ``k`` heaviest edges of at least ``min_weight`` (ALG-2); O(E log k).
 
     Raises:
-        InvalidInputError: If ``k`` is negative.
+        InvalidInputError: If ``k`` is negative or ``min_weight`` is below 1.
     """
+    require_min_weight(min_weight, "min_weight")
     return top_k(graph.edges(min_weight), k, _edge_rank)
 
 
@@ -137,7 +139,11 @@ def triangle_candidates(graph: CooccurrenceGraph, min_weight: int) -> set[Triple
 
     Returns:
         Each triangle as its three names in alphabetical order.
+
+    Raises:
+        InvalidInputError: If ``min_weight`` is below 1.
     """
+    require_min_weight(min_weight, "min_weight")
     filtered: dict[str, set[str]] = {item: set() for item in graph}
     for edge in graph.edges(min_weight):
         filtered[edge.first].add(edge.second)
@@ -169,14 +175,16 @@ def frequent_triples(
         graph: Co-occurrence graph built from the same ``baskets``.
         baskets: The baskets; repeats inside a basket count once.
         k: Largest number of combinations to return.
-        min_count: Smallest number of baskets a combination must appear in.
+        min_count: Smallest number of baskets a combination must appear in; at least 1, since
+            a triangle of the graph need not be in any basket as a whole.
 
     Returns:
         Up to ``k`` combinations, most common first, ties in name order.
 
     Raises:
-        InvalidInputError: If ``k`` is negative.
+        InvalidInputError: If ``k`` is negative or ``min_count`` is below 1.
     """
+    require_min_weight(min_count, "min_count")
     counts = _count_in_baskets(triangle_candidates(graph, min_count), baskets)
     frequent = (
         ItemTriple(triple, together) for triple, together in counts.items() if together >= min_count

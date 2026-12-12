@@ -11,16 +11,23 @@ it) and the sorted ``(member, date)`` keys. Then:
    items drawn by their real frequencies (the same generator and seed as step 1), stored
    in a temporary SQLite database through the normal import, so that the lookups and the
    self-join Q08 (:class:`~basket_analytics.storage.sql_benchmark.SqlBenchmark`) and the
-   in-memory graph (:func:`~basket_analytics.algorithms.benchmark.time_pair_ranking`) work on
-   exactly the same baskets.
+   graph (:func:`~basket_analytics.algorithms.benchmark.time_pair_ranking`) work on exactly
+   the same baskets. The graph is timed from baskets already in memory, so reading the
+   baskets back from the database, as :class:`AlgorithmService` does before it builds its
+   graph, is timed as well (``read_seconds``): Q08 starts from the tables, the graph from
+   that read.
 
 The synthetic baskets keep the shape of the real data, not only their sizes. They are
 shuffled before they get keys, so that a basket's size does not depend on its member or date
 (:func:`~basket_analytics.algorithms.benchmark.synthetic_baskets` returns them grouped by
 size). Basket ``i`` then takes the real key ``i mod B`` (``B`` real baskets), its member number
-shifted by ``(i div B)`` times one more than the largest real member number. Each copy of the
-data therefore has the real number of baskets per member and per day, and the lookups find the
-same member and the same month at every scale, with about ``scale`` times as many rows.
+shifted by ``(i div B)`` times one more than the largest real member number: the first copy of
+the data keeps the real members, every further copy gets new member numbers, and all copies
+keep the real dates. Each copy therefore has the real number of baskets per member and per
+day, and the lookups ask for the same member and the same month at every scale. The date-range
+and item lookups find about ``scale`` times as many rows; the member lookup finds about the
+same number at every scale, because the extra baskets belong to other members, while the
+table it scans without its index still grows ``scale`` times.
 
 The generator assumes that items are independent of each other given the basket size (see
 :mod:`basket_analytics.algorithms.benchmark`): the synthetic baskets keep the real item
@@ -32,6 +39,7 @@ Each temporary database is deleted as soon as it has been measured.
 
 import random
 import tempfile
+import time
 from collections import Counter
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -51,18 +59,22 @@ from basket_analytics.algorithms.benchmark import (
     time_top_k,
 )
 from basket_analytics.config import BenchmarkSettings
-from basket_analytics.exceptions import StorageError
+from basket_analytics.exceptions import NoDataError
 from basket_analytics.ingestion.cleaner import BASKET_KEY_SEPARATOR, CLEAN_COLUMNS
 from basket_analytics.models import ImportRunInfo
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
 from basket_analytics.storage.sql_benchmark import LookupTiming, PairQueryTiming, SqlBenchmark
+from basket_analytics.storage.store import BasketStore
 
 SYNTHETIC_QUANTITY = 1
 """Quantity of every synthetic basket line; quantities play no part in any experiment."""
 
 NO_SOURCE_MD5 = "0" * 32
 """``import_runs.source_md5`` of a synthetic import, which has no source file."""
+
+BASKETS_TABLE = "baskets"
+NO_DATA = "There is no basket data to benchmark: import the dataset first."
 
 
 @dataclass(frozen=True)
@@ -75,7 +87,11 @@ class ScaleResult:
         lookups: Each lookup of :data:`~basket_analytics.storage.sql_benchmark.LOOKUPS` with
             and without its index.
         sql: The self-join Q08.
-        graph: Building the graph and taking its k heaviest pairs.
+        read_seconds: Best time of reading every basket's items from the database, as
+            :class:`~basket_analytics.analytics.algorithm_service.AlgorithmService` does
+            before it builds its graph.
+        graph: Building the graph from baskets already in memory and taking its k heaviest
+            pairs.
         pair_plan: The query plan of Q08 at this scale, its steps joined by ``"; "``.
     """
 
@@ -83,6 +99,7 @@ class ScaleResult:
     baskets: int
     lookups: tuple[LookupTiming, ...]
     sql: PairQueryTiming
+    read_seconds: float
     graph: PairRankingTiming
     pair_plan: str
 
@@ -127,6 +144,15 @@ class BenchmarkService:
         self._repository = repository
         self._settings = settings
 
+    def require_data(self) -> None:
+        """Fail at once if there is nothing to benchmark, before any slow work starts.
+
+        Raises:
+            NoDataError: If no data have been imported, or the database holds no basket.
+        """
+        if self._repository.table_counts().get(BASKETS_TABLE, 0) == 0:
+            raise NoDataError(NO_DATA)
+
     def run(self, workspace: Path | None = None) -> BenchmarkReport:
         """Run every experiment once.
 
@@ -135,7 +161,8 @@ class BenchmarkService:
                 temporary directory if omitted.
 
         Raises:
-            StorageError: If there is no basket data or a database cannot be read or written.
+            NoDataError: If there is no basket data.
+            StorageError: If a database cannot be read or written.
             InvalidInputError: If a setting is out of range.
         """
         real = self._read_real_data()
@@ -158,7 +185,7 @@ class BenchmarkService:
     def _read_real_data(self) -> _RealData:
         baskets = list(self._repository.iter_baskets())
         if not baskets:
-            raise StorageError("There is no basket data to benchmark: import the dataset first.")
+            raise NoDataError(NO_DATA)
         frequencies = Counter(item for basket in baskets for item in basket.items)
         items = tuple(sorted(frequencies))
         return _RealData(
@@ -180,10 +207,25 @@ class BenchmarkService:
             lookups = tuple(sql.time_lookups())
             pairs = sql.time_pair_query(settings.top_k)
             pair_plan = sql.explain_pair_query(settings.top_k)
+            read_seconds = _time_basket_read(BasketRepository(database), settings.repeats)
         finally:
             path.unlink(missing_ok=True)
         graph = time_pair_ranking(baskets, settings.top_k, repeats=settings.repeats)
-        return ScaleResult(scale, len(baskets), lookups, pairs, graph, pair_plan)
+        return ScaleResult(scale, len(baskets), lookups, pairs, read_seconds, graph, pair_plan)
+
+
+def _time_basket_read(store: BasketStore, repeats: int) -> float:
+    """Best time of reading every basket's items from ``store`` into a tuple.
+
+    The same read as :class:`~basket_analytics.analytics.algorithm_service.AlgorithmService`
+    makes before it builds the basket-level graph.
+    """
+    times: list[float] = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        tuple(basket.items for basket in store.iter_baskets())
+        times.append(time.perf_counter() - start)
+    return min(times)
 
 
 @contextmanager

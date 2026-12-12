@@ -7,7 +7,9 @@ the job of the command-line ``benchmark`` subcommand. Inputs are generated from 
    baskets as the real data has, each multiple keeping the supplied basket-size distribution.
    Expected to grow about linearly, since basket sizes are bounded.
 2. :func:`time_top_k`: :func:`~basket_analytics.algorithms.heap.top_k` against sorting
-   everything, for 10^2 to 10^6 candidates and k = 10, with the peak extra memory of each.
+   everything, for 10^2 to 10^6 candidates and k = 10, with the peak extra memory of each, once
+   with the candidates in random order and once in ascending order of score, the heap's worst
+   case (see :data:`CANDIDATE_ORDERS`).
 3. :func:`time_pair_ranking`: building the graph and taking its k heaviest pairs, the
    in-memory counterpart of the SQL self-join Q08, which
    :mod:`basket_analytics.storage.sql_benchmark` times.
@@ -43,6 +45,16 @@ DEFAULT_TOP_K = 10
 DEFAULT_REPEATS = 3
 DEFAULT_SEED = 20261209
 
+RANDOM_ORDER = "random"
+ASCENDING_ORDER = "ascending"
+CANDIDATE_ORDERS = (RANDOM_ORDER, ASCENDING_ORDER)
+"""The orders in which :func:`time_top_k` gives the candidates.
+
+In random order a candidate rarely beats the k-th best seen so far, so the bounded heap mostly
+compares it with its root and moves on. In ascending order of score every candidate beats the
+root and replaces it, so the heap does its full O(n log k) work: its worst case. Python's sort,
+in turn, finds the run that ascending input forms and needs only about n comparisons there."""
+
 Candidate = tuple[float, str]
 """A synthetic top-k candidate: ``(score, name)``."""
 
@@ -72,6 +84,7 @@ class TopKTiming:
     """One row of the heap-versus-sort experiment.
 
     Attributes:
+        order: The order the candidates were given in, one of :data:`CANDIDATE_ORDERS`.
         candidates: Number of candidates n.
         k: Number of results kept.
         heap_seconds: Best time of :func:`top_k`.
@@ -80,6 +93,7 @@ class TopKTiming:
         sort_peak_bytes: Peak memory allocated by sorting.
     """
 
+    order: str
     candidates: int
     k: int
     heap_seconds: float
@@ -185,41 +199,63 @@ def time_top_k(
     *,
     seed: int = DEFAULT_SEED,
     repeats: int = DEFAULT_REPEATS,
+    orders: Sequence[str] = CANDIDATE_ORDERS,
 ) -> list[TopKTiming]:
-    """Time the bounded heap against a full sort for each number of candidates.
+    """Time the bounded heap against a full sort for each order and number of candidates.
 
-    Both methods receive the same random candidates and return the same k entries.
+    Both methods receive the same candidates (:func:`top_k_candidates`) and return the same k
+    entries. The rows come by order, then by number of candidates.
 
     Raises:
-        InvalidInputError: If ``k`` is negative, a count is below 1 or ``repeats`` below 1.
+        InvalidInputError: If ``k`` is negative, a count is below 1, ``repeats`` below 1 or an
+            order is unknown.
     """
     _check_repeats(repeats)
     if k < 0:
         raise InvalidInputError(f"k (number of results) must be 0 or more, got {k}.")
     rows: list[TopKTiming] = []
-    for count in candidate_counts:
-        if count < 1:
-            raise InvalidInputError(f"The number of candidates must be at least 1, got {count}.")
-        rng = random.Random(seed)  # noqa: S311 - synthetic benchmark data, not cryptography
-        candidates = [(rng.random(), f"item {index}") for index in range(count)]
+    for order in orders:
+        for count in candidate_counts:
+            candidates = top_k_candidates(count, order, seed)
 
-        def by_heap(pool: list[Candidate] = candidates) -> object:
-            return top_k(pool, k, _as_rank_key)
+            def by_heap(pool: list[Candidate] = candidates) -> object:
+                return top_k(pool, k, _as_rank_key)
 
-        def by_sort(pool: list[Candidate] = candidates) -> object:
-            return sorted(pool, key=_descending)[:k]
+            def by_sort(pool: list[Candidate] = candidates) -> object:
+                return sorted(pool, key=_descending)[:k]
 
-        rows.append(
-            TopKTiming(
-                candidates=count,
-                k=k,
-                heap_seconds=_best_time(by_heap, repeats),
-                sort_seconds=_best_time(by_sort, repeats),
-                heap_peak_bytes=_peak_bytes(by_heap),
-                sort_peak_bytes=_peak_bytes(by_sort),
+            rows.append(
+                TopKTiming(
+                    order=order,
+                    candidates=count,
+                    k=k,
+                    heap_seconds=_best_time(by_heap, repeats),
+                    sort_seconds=_best_time(by_sort, repeats),
+                    heap_peak_bytes=_peak_bytes(by_heap),
+                    sort_peak_bytes=_peak_bytes(by_sort),
+                )
             )
-        )
     return rows
+
+
+def top_k_candidates(count: int, order: str, seed: int) -> list[Candidate]:
+    """``count`` candidates with random scores drawn from ``seed``, given in ``order``.
+
+    Every order holds the same candidates: ascending order is the random one sorted by score.
+
+    Raises:
+        InvalidInputError: If ``count`` is below 1 or ``order`` is not in
+            :data:`CANDIDATE_ORDERS`.
+    """
+    if count < 1:
+        raise InvalidInputError(f"The number of candidates must be at least 1, got {count}.")
+    if order not in CANDIDATE_ORDERS:
+        raise InvalidInputError(
+            f"Candidate order must be one of {', '.join(CANDIDATE_ORDERS)}, got {order!r}."
+        )
+    rng = random.Random(seed)  # noqa: S311 - synthetic benchmark data, not cryptography
+    candidates = [(rng.random(), f"item {index}") for index in range(count)]
+    return sorted(candidates) if order == ASCENDING_ORDER else candidates
 
 
 def time_pair_ranking(

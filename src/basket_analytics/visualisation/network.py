@@ -7,9 +7,10 @@ or above a weight threshold are drawn, with line width proportional to weight; t
 edges are drawn last so that they stay visible where lines cross.
 
 Item names are written along the radius, pointing outwards, so neighbouring names never
-overlap however many items there are. Matplotlib's layout engine does not make room for text
-drawn inside the plot area, so the plot limits are widened from the measured length of the
-longest name until every name fits.
+overlap however many items there are; a name longer than the real data's longest is cut
+(:func:`~basket_analytics.visualisation.style.short_label`). Matplotlib's layout engine does
+not make room for text drawn inside the plot area, so the plot limits are widened from the
+measured length of the longest name until every name fits.
 """
 
 # matplotlib's bundled type stubs leave ``**kwargs`` unannotated, so pyright's strict mode
@@ -32,6 +33,7 @@ from basket_analytics.visualisation.style import (
     NOTE_SIZE,
     TEXT_COLOUR,
     TICK_SIZE,
+    short_label,
 )
 
 Point = tuple[float, float]
@@ -112,14 +114,14 @@ def draw_network(figure: Figure, axes: Axes, edges: Sequence[Edge]) -> None:
     xs, ys = zip(*positions.values(), strict=True)
     axes.scatter(xs, ys, s=NODE_SIZE, color=TEXT_COLOUR, zorder=2)
     for node, point in positions.items():
-        _label_node(axes, node, point)
+        _label_node(axes, short_label(node), point)
     axes.set_aspect("equal")
     axes.set_xticks([])
     axes.set_yticks([])
     for spine in axes.spines.values():
         spine.set_visible(False)
     _add_width_legend(figure, [edge.weight for edge in ordered])
-    _fit_labels(figure, axes, max(label_length(node) for node in nodes))
+    _fit_labels(figure, axes, max(label_length(short_label(node)) for node in nodes))
 
 
 def _label_node(axes: Axes, node: str, point: Point) -> None:

@@ -7,7 +7,12 @@ record repeats it.
 from typing import TextIO
 
 from basket_analytics.config import AppConfig
-from basket_analytics.ingestion.cleaner import INVALID_DATE, INVALID_MEMBER, MISSING_VALUE
+from basket_analytics.ingestion.cleaner import (
+    INVALID_DATE,
+    INVALID_ITEM,
+    INVALID_MEMBER,
+    MISSING_VALUE,
+)
 from basket_analytics.models import CleaningReport
 from basket_analytics.pipeline import IngestionPipeline, IngestionResult
 from basket_analytics.ui.cli_common import (
@@ -80,6 +85,7 @@ def _summary_rows(report: CleaningReport) -> list[tuple[str, ...]]:
         (f"Rejected: {MISSING_VALUE}", f"{report.missing_values:,}"),
         (f"Rejected: {INVALID_MEMBER}", f"{report.invalid_members:,}"),
         (f"Rejected: {INVALID_DATE}", f"{report.invalid_dates:,}"),
+        (f"Rejected: {INVALID_ITEM}", f"{report.invalid_items:,}"),
         ("Duplicate groups", f"{report.duplicate_groups:,}"),
         ("Merged duplicate rows", f"{report.merged_duplicates:,}"),
         ("Basket lines", f"{report.basket_lines:,}"),

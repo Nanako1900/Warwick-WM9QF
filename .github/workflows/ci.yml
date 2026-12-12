@@ -39,3 +39,6 @@ jobs:
 
       - name: Run tests with coverage
         run: uv run pytest --cov --cov-report=term-missing
+
+      - name: Check coverage of algorithms/ and ingestion/ separately (at least 95%)
+        run: uv run coverage report --include="*/algorithms/*,*/ingestion/*" --fail-under=95

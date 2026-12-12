@@ -15,7 +15,12 @@ import streamlit as st
 from matplotlib.figure import Figure
 
 from basket_analytics.config import AppConfig
-from basket_analytics.export.exporters import CsvExporter, ExcelExporter, export_ai_ready
+from basket_analytics.export.exporters import (
+    CsvExporter,
+    ExcelExporter,
+    ReportExporter,
+    export_ai_ready,
+)
 from basket_analytics.models import DatasetSummary
 from basket_analytics.ui import frames
 from basket_analytics.ui.cli_common import display_path
@@ -63,7 +68,7 @@ def render() -> None:
 
 def _overview(config: AppConfig) -> None:
     """The four headline figures of FR-4.1."""
-    summary = guarded(config, "overview", {}, lambda: analytics(config).summary())
+    summary = guarded(config, "overview", {}, lambda: analytics(config).summary(), on_render=True)
     if summary is None:
         return
     units, members, items, baskets = st.columns(4)
@@ -95,7 +100,13 @@ def _ranking_length(config: AppConfig) -> int | None:
         key="analytics_top_n",
     )
     validator = InputValidator()
-    return guarded(config, "rankings", {"n": value}, lambda: validator.validate_top_k(int(value)))
+    return guarded(
+        config,
+        "rankings",
+        {"n": value},
+        lambda: validator.validate_top_k(int(value)),
+        on_render=True,
+    )
 
 
 def _rankings(config: AppConfig, top_n: int) -> None:
@@ -145,7 +156,7 @@ def _charts(config: AppConfig, top_n: int) -> None:
     columns = st.columns(2)
     for index, (chart, draw, description) in enumerate(drawings):
         with columns[index % len(columns)]:
-            figure = guarded(config, "chart", {"chart": chart}, draw)
+            figure = guarded(config, "chart", {"chart": chart}, draw, on_render=True)
             if figure is not None:
                 show_figure(figure, description)
 
@@ -170,8 +181,11 @@ def _statistics(config: AppConfig, top_n: int) -> Callable[[], str]:
     def export() -> str:
         tables = frames.statistics_tables(analytics(config), top_n)
         export_dir = config.paths.export_dir
-        csv_files = CsvExporter().export(tables, export_dir / STATISTICS_DIR)
-        [workbook] = ExcelExporter().export(tables, export_dir / WORKBOOK_FILE)
+        formats: tuple[tuple[ReportExporter, Path], ...] = (
+            (CsvExporter(), export_dir / STATISTICS_DIR),
+            (ExcelExporter(), export_dir / WORKBOOK_FILE),
+        )
+        csv_files, [workbook] = (exporter.export(tables, path) for exporter, path in formats)
         st.session_state[_EXPORTED_KEY] = (workbook, *csv_files)
         return (
             f"Exported {len(tables)} tables: one sheet each in {display_path(workbook)}, and "
@@ -200,7 +214,7 @@ def _exported_files() -> list[Path]:
 
 
 def _table(config: AppConfig, name: str, read: Callable[[], pd.DataFrame]) -> None:
-    frame = guarded(config, name, {}, read)
+    frame = guarded(config, name, {}, read, on_render=True)
     if frame is not None:
         show_table(frame)
 

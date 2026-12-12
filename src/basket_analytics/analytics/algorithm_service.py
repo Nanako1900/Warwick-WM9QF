@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
-from basket_analytics.algorithms.familywise import AdjustedPVerdict, SignificanceState
-from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge
+from basket_analytics.algorithms.familywise import AdjustedPVerdict
+from basket_analytics.algorithms.graph import CooccurrenceGraph, Edge, require_min_weight
 from basket_analytics.algorithms.metrics import RankingMetric, metric_by_name
 from basket_analytics.algorithms.recommend import (
     HubItem,
@@ -41,6 +41,7 @@ from basket_analytics.algorithms.validation import (
     DEFAULT_SEED,
     AssociationValidator,
     RawRow,
+    require_shuffle_size,
 )
 from basket_analytics.algorithms.validation_results import PairDeviation, ValidationResult
 from basket_analytics.models import BasketLine, DataVersion, Recommendation
@@ -57,47 +58,48 @@ class Scope(StrEnum):
     MEMBER = "member"
     """Everything one member bought on any day."""
 
+    @property
+    def unit(self) -> str:
+        """What is counted when two items are "together" at this scope: baskets or members."""
+        return f"{self.value}s"
+
 
 @dataclass(frozen=True)
 class AnnotatedRecommendation:
     """A recommendation together with the null-model result for its pair.
 
+    Verdicts are given only within the family of frequent pairs: those together at least
+    :attr:`pair_threshold` times. A rarer pair is "not tested": its count varies too little
+    over the shuffles for a z-score to mean much, and an adjusted p-value from the family of
+    all pairs would not be comparable with those of the frequent pairs next to it.
+
     Attributes:
         recommendation: Item, baskets together, confidence and lift.
-        deviation: The pair's z-score and significance states, or ``None`` if no association
+        deviation: The pair's z-score and adjusted p-values, or ``None`` if no association
             validation has been run on the current data for this scope.
+        pair_threshold: The validation's threshold of the frequent-pair family, or ``None``
+            without a current validation.
     """
 
     recommendation: Recommendation
     deviation: PairDeviation | None
-
-    @property
-    def state(self) -> SignificanceState | None:
-        """The pair's significance state, or ``None`` without a current validation.
-
-        The state within the family of pairs at or above the validation threshold is used
-        when the pair belongs to it; otherwise the state within all pairs that occur.
-        """
-        if self.deviation is None:
-            return None
-        return self.deviation.frequent_state or self.deviation.state
+    pair_threshold: int | None = None
 
     @property
     def adjusted_p(self) -> float | None:
         """Family-wise adjusted p-value for "bought together more often than by chance".
 
-        Taken from the same family as :attr:`state`, in the positive direction, because a
-        recommendation is a claim that two items go together; ``None`` without a current
-        validation.
+        From the frequent-pair family, in the positive direction, because a recommendation is
+        a claim that two items go together; ``None`` without a current validation or for a
+        pair below the threshold.
         """
-        if self.deviation is None:
+        if self.deviation is None or self.deviation.frequent_adjusted_p is None:
             return None
-        p_values = self.deviation.frequent_adjusted_p or self.deviation.adjusted_p
-        return p_values.positive
+        return self.deviation.frequent_adjusted_p.positive
 
     @property
     def verdict(self) -> AdjustedPVerdict | None:
-        """:attr:`adjusted_p` in words, or ``None`` without a current validation."""
+        """:attr:`adjusted_p` in words, or ``None`` when there is no adjusted p-value."""
         p_value = self.adjusted_p
         return None if p_value is None else AdjustedPVerdict.of(p_value)
 
@@ -181,9 +183,11 @@ class AlgorithmService:
         name = normalise_item_name(item)
         rows = recommend(snapshot.graph, name, k, ranking, min_pair_count)
         validation = self._current_validation(scope, snapshot.version)
+        if validation is None:
+            return [AnnotatedRecommendation(row, None) for row in rows]
         return [
             AnnotatedRecommendation(
-                row, None if validation is None else validation.deviation(name, row.item)
+                row, validation.deviation(name, row.item), validation.min_pair_count
             )
             for row in rows
         ]
@@ -216,7 +220,11 @@ class AlgorithmService:
 
         Only these items can be reached by :meth:`related_within` at that minimum, so the
         number tells how much of the graph a traversal has covered.
+
+        Raises:
+            InvalidInputError: If ``min_weight`` is below 1, before the data are read.
         """
+        require_min_weight(min_weight, "min_weight")
         edges = self._snapshot(scope).graph.edges(min_weight)
         return len({item for edge in edges for item in (edge.first, edge.second)})
 
@@ -237,18 +245,22 @@ class AlgorithmService:
         """Run the permutation null model on the stored data.
 
         Every stored line is expanded back into ``quantity`` raw rows, keyed by basket or by
-        member, so the shuffle preserves the raw row counts of the source data. The result is
-        kept and used to annotate later recommendations until the data change.
+        member, so the shuffle preserves the raw row counts of the source data. The quantities
+        are added up first, and the expansion is refused if it would give more rows than the
+        null model shuffles, alone or ``shuffles`` times over. The result is kept and used to
+        annotate later recommendations until the data change.
 
         Raises:
-            InvalidInputError: If a setting is out of range.
+            InvalidInputError: If a setting is out of range, or the data have more raw rows
+                than :func:`~basket_analytics.algorithms.validation.require_shuffle_size`
+                allows for ``shuffles``.
         """
         version = self._store.data_version()
+        lines = list(self._store.iter_basket_lines())
+        require_shuffle_size(sum(line.quantity for line in lines), shuffles)
         key_of = _ROW_KEYS[scope]
         rows: list[RawRow] = [
-            (key_of(line), line.item_name)
-            for line in self._store.iter_basket_lines()
-            for _ in range(line.quantity)
+            (key_of(line), line.item_name) for line in lines for _ in range(line.quantity)
         ]
         validator = AssociationValidator(shuffles, seed, min_pair_count)
         result = validator.validate(rows)

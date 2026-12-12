@@ -42,7 +42,7 @@ def render() -> None:
         "Load the supermarket basket dataset, clean it and store it in the database. "
         f"Source file: {config.paths.raw_csv.name}; database: {config.paths.database.name}."
     )
-    present = guarded(config, "check_data", {}, lambda: has_data(config))
+    present = guarded(config, "check_data", {}, lambda: has_data(config), on_render=True)
     if present is None:
         return
     _load_controls(config, present)
@@ -110,8 +110,10 @@ def _cleaning_report() -> None:
 def _database_contents(config: AppConfig) -> None:
     """Rows per table and the most recent imports."""
     store = repository(config)
-    counts = guarded(config, "table_counts", {}, store.table_counts)
-    runs = guarded(config, "import_runs", {}, lambda: store.recent_import_runs(RECENT_RUNS))
+    counts = guarded(config, "table_counts", {}, store.table_counts, on_render=True)
+    runs = guarded(
+        config, "import_runs", {}, lambda: store.recent_import_runs(RECENT_RUNS), on_render=True
+    )
     st.subheader("Database tables")
     if counts is not None:
         show_table(frames.table_counts_frame(counts))

@@ -5,20 +5,22 @@ module stays small. Every type is a frozen dataclass.
 """
 
 import statistics
+from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
 
 from basket_analytics.algorithms.familywise import (
     NOMINAL_Z,
     AdjustedPValues,
+    AdjustedPVerdict,
     FamilyThresholds,
-    SignificanceState,
 )
 from basket_analytics.algorithms.significance import HypergeometricComparison
 from basket_analytics.exceptions import RecordNotFoundError
 
 Z_THRESHOLD = NOMINAL_Z
-"""A pair with ``|z|`` below this is "within chance". Conventional and chosen by hand."""
+"""A pair with ``|z|`` below this is within chance taken alone, before allowing for the many
+pairs compared. Conventional and chosen by hand; the verdicts come from adjusted p-values."""
 
 LOWER_PERCENTILE = 2.5
 """Lower edge of the band of shuffle percentiles counted as "within chance"."""
@@ -125,9 +127,6 @@ class PairDeviation:
         shuffled_sd: Sample standard deviation (n - 1) of that count over the shuffles.
         z_score: ``(observed - shuffled_mean) / shuffled_sd``; see
             :func:`~basket_analytics.algorithms.familywise.z_score`.
-        state: Classification within the family of all pairs that occur.
-        frequent_state: Classification within the family of pairs sharing at least the
-            threshold number of baskets; ``None`` for a pair below the threshold.
         adjusted_p: Family-wise adjusted p-values within the family of all pairs.
         frequent_adjusted_p: Family-wise adjusted p-values within the frequent-pair family;
             ``None`` for a pair below the threshold.
@@ -139,14 +138,12 @@ class PairDeviation:
     shuffled_mean: float
     shuffled_sd: float
     z_score: float
-    state: SignificanceState
-    frequent_state: SignificanceState | None
     adjusted_p: AdjustedPValues
     frequent_adjusted_p: AdjustedPValues | None
 
     @property
     def within_chance(self) -> bool:
-        """Whether ``|z|`` is below :data:`Z_THRESHOLD`."""
+        """Whether ``|z|`` is below :data:`Z_THRESHOLD`, for this pair taken alone."""
         return abs(self.z_score) < Z_THRESHOLD
 
 
@@ -214,6 +211,17 @@ class ValidationResult:
         """
         family = self._family(frequent)
         return min((p_values.smallest for _, p_values in family), default=None)
+
+    def verdict_counts(self) -> dict[AdjustedPVerdict, int]:
+        """How many pairs of the frequent-pair family get each verdict.
+
+        The verdict is that of the pair's adjusted p-value for being bought together more
+        often than chance (the positive direction), as the recommendation table shows it.
+        Every verdict is a key, in the order of :class:`AdjustedPVerdict`, with 0 if no pair
+        has it.
+        """
+        counts = Counter(AdjustedPVerdict.of(p.positive) for _, p in self._family(frequent=True))
+        return {verdict: counts[verdict] for verdict in AdjustedPVerdict}
 
     def strongest_pair(self, frequent: bool = True) -> PairDeviation | None:
         """The family's pair with the largest z-score, i.e. the smallest positive p-value.

@@ -29,7 +29,7 @@ from basket_analytics.analytics.algorithm_service import AlgorithmService
 from basket_analytics.analytics.basket_analytics import BasketAnalytics
 from basket_analytics.analytics.validation_store import ValidationStore
 from basket_analytics.config import AppConfig
-from basket_analytics.exceptions import ConfigError, ExportError
+from basket_analytics.exceptions import ConfigError, ExportError, NoDataError
 from basket_analytics.storage.console import SqlConsole
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.repository import BasketRepository
@@ -131,15 +131,20 @@ def validation_store(config: AppConfig) -> ValidationStore:
 
 
 def has_data(config: AppConfig) -> bool:
-    """Whether an import has filled the database (its file exists and records an import)."""
-    if not config.paths.database.exists():
+    """Whether an import has filled the database (its file exists and records an import).
+
+    A file that cannot be reached raises :class:`StorageError` with the reason, rather than
+    counting as missing.
+    """
+    try:
+        return bool(repository(config).recent_import_runs(1))
+    except NoDataError:
         return False
-    return bool(repository(config).recent_import_runs(1))
 
 
 def require_data(config: AppConfig) -> bool:
     """Whether the page can show data; if not, say why and link to the Data page."""
-    present = guarded(config, "check_data", {}, lambda: has_data(config))
+    present = guarded(config, "check_data", {}, lambda: has_data(config), on_render=True)
     if present is None:
         return False
     if not present:
@@ -152,6 +157,7 @@ def show_table(
     frame: pd.DataFrame,
     empty_message: str = "Nothing to show.",
     formats: Mapping[str, str] | None = None,
+    fitted: Sequence[str] = (),
 ) -> None:
     """Show a table without the row index, or ``empty_message`` if it has no rows.
 
@@ -159,7 +165,8 @@ def show_table(
     ``formats`` gives a printf-style display format for particular columns. A column with a
     missing value is written out as text with ``NULL`` for it (:func:`frames.with_visible_nulls`),
     numbers aligned to the right, and every text column is as wide as its longest text
-    (:func:`frames.text_column_widths`).
+    (:func:`frames.text_column_widths`), except that the text columns in ``fitted`` are cut
+    so that the table fits the page.
     """
     if frame.empty:
         st.caption(empty_message)
@@ -178,7 +185,7 @@ def show_table(
     columns.update(
         {
             name: TextColumn(width=width, alignment="right" if name in numeric_text else None)
-            for name, width in frames.text_column_widths(shown).items()
+            for name, width in frames.text_column_widths(shown, fitted).items()
         }
     )
     st.dataframe(shown, hide_index=True, width="content", column_config=columns)
@@ -191,7 +198,9 @@ def show_figure(figure: Figure, description: str) -> None:
 
 def offer_download(config: AppConfig, path: Path) -> None:
     """A download button for a file the page has exported (the file stays in ``export_dir``)."""
-    content = guarded(config, "download", {"file": path.name}, lambda: _file_bytes(path))
+    content = guarded(
+        config, "download", {"file": path.name}, lambda: _file_bytes(path), on_render=True
+    )
     if content is None:
         return
     st.download_button(

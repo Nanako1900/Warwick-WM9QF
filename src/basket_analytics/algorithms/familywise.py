@@ -14,15 +14,17 @@ are compared with shuffles that do not include them. A family is the set of pair
 least ``min_count`` baskets *in the data set at hand*, so the real data and every shuffle are
 filtered in the same way.
 
-Percentiles use the nearest-rank method, so a data set without association is called beyond
-chance with probability about ``(R - rank + 1) / (R + 1)`` per direction: 11/201 = 5.5% for
+Percentiles use the nearest-rank method, so in a data set without association the largest
+z-score of a family reaches the upper critical value with probability about
+``(R - rank + 1) / (R + 1)``, and the smallest the lower one likewise: 11/201 = 5.5% for
 R = 200, slightly above the nominal 5%.
 
-A pass/fail state hides how close a pair is to the critical value, and for a pair near it the
-state changes with R and the seed. Each pair therefore also gets a family-wise adjusted
-p-value per direction (Westfall-Young): the share of shuffles whose extreme z-score in the
-family is at least as extreme as the pair's, counted as ``(count + 1) / (R + 1)`` so that it
-is never 0. :class:`AdjustedPVerdict` turns it into one of three wordings.
+A pass/fail call against the critical value hides how close a pair is to it, and for a pair
+near it the call changes with R and the seed. Each pair is therefore judged by its family-wise
+adjusted p-value per direction (Westfall-Young): the share of shuffles whose extreme z-score in
+the family is at least as extreme as the pair's, counted as ``(count + 1) / (R + 1)`` so that
+it is never 0. :class:`AdjustedPVerdict` turns it into one of three wordings, which is the
+verdict every output reports; the critical values are reported as figures only.
 
 :class:`ShuffleWeights` stores every shuffle's edge weights compactly (two integer arrays per
 shuffle), which costs O(R * E) memory and O(R * E) time for each family, where E is the number
@@ -46,10 +48,14 @@ from basket_analytics.algorithms.graph import CooccurrenceGraph
 from basket_analytics.exceptions import InvalidInputError
 
 NOMINAL_Z = 2.0
-"""``|z|`` at or above this is nominally unusual. Conventional and chosen by hand."""
+"""``|z|`` at or above this is unusual for one pair taken alone, before allowing for the many
+pairs compared. Conventional and chosen by hand."""
 
 FAMILY_WISE_LEVEL = 0.05
-"""Chance that any pair of a family is called beyond chance when there is no association."""
+"""Level of the family-wise critical values: the upper one is the ``1 - level`` percentile of
+the per-shuffle maxima, the lower one the ``level`` percentile of the minima. They are reported
+as figures, in the validation summary and on CH-7; the verdicts come from the adjusted p-values
+(:data:`CLEAR_P_VALUE`, :data:`BORDERLINE_P_VALUE`)."""
 
 MIN_SD_SHUFFLES = 2
 """A sample standard deviation needs at least two values."""
@@ -67,19 +73,6 @@ BORDERLINE_P_VALUE = 0.10
 
 _TYPECODE = "i"
 """C int (32 bits on every supported platform): pair indexes and weights stay far below 2**31."""
-
-
-class SignificanceState(StrEnum):
-    """How unusual a pair's basket count is under the null model."""
-
-    WITHIN_CHANCE = "within chance"
-    """``|z|`` is below the nominal threshold."""
-
-    NOMINALLY_UNUSUAL = "nominally unusual"
-    """Beyond the nominal threshold, but not beyond the family-wise critical value."""
-
-    BEYOND_CHANCE = "beyond chance"
-    """Beyond both the nominal threshold and the family-wise critical value."""
 
 
 class AdjustedPVerdict(StrEnum):
@@ -132,9 +125,9 @@ class FamilyThresholds:
     Attributes:
         min_count: The family is the pairs sharing at least this many baskets.
         upper: Critical value for positive deviations: the 95th percentile (nearest rank) of
-            the per-shuffle maxima. A pair is beyond chance above it.
+            the per-shuffle maxima.
         lower: Critical value for negative deviations: the 5th percentile (nearest rank) of
-            the per-shuffle minima. A pair is beyond chance below it.
+            the per-shuffle minima.
         maxima: Largest z-score of the family in each shuffle (-inf if the family is empty).
         minima: Smallest z-score of the family in each shuffle (+inf if the family is empty).
     """
@@ -145,18 +138,12 @@ class FamilyThresholds:
     maxima: tuple[float, ...]
     minima: tuple[float, ...]
 
-    def state(self, z: float) -> SignificanceState:
-        """Classify a z-score of a pair that belongs to this family."""
-        if abs(z) < NOMINAL_Z:
-            return SignificanceState.WITHIN_CHANCE
-        if z > self.upper or z < self.lower:
-            return SignificanceState.BEYOND_CHANCE
-        return SignificanceState.NOMINALLY_UNUSUAL
-
     def adjusted_p(self, z: float) -> AdjustedPValues:
         """Family-wise adjusted p-values of a z-score of a pair in this family; O(log R).
 
-        With no shuffles recorded, both are 1.
+        A shuffle whose extreme equals ``z`` counts as at least as extreme, so an infinite
+        z-score is not called beyond chance when shuffles reach infinity too. With no shuffles
+        recorded, both are 1.
         """
         shuffles = len(self.maxima)
         at_least = shuffles - bisect_left(self._sorted_maxima, z)

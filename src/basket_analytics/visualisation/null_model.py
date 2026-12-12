@@ -41,6 +41,7 @@ from basket_analytics.algorithms.validation_results import (
     PairDeviation,
     ValidationResult,
 )
+from basket_analytics.analytics.algorithm_service import Scope
 from basket_analytics.visualisation.style import (
     LINE_WIDTH,
     NOTE_SIZE,
@@ -52,6 +53,7 @@ from basket_analytics.visualisation.style import (
     TITLE_SIZE,
     VALUE_HEADROOM,
     new_figure,
+    short_label,
     show_message,
     style_axes,
 )
@@ -92,15 +94,19 @@ _INDICATOR_TEXT: Mapping[str, tuple[str, str]] = {
 """Panel title and value-axis label of each global indicator."""
 
 
-def draw_observed_vs_shuffled(result: ValidationResult) -> Figure:
+def draw_observed_vs_shuffled(result: ValidationResult, scope: Scope) -> Figure:
     """Return the comparison of the real data with the shuffles in ``result``.
 
     One panel per global indicator, then the family-wise panel, stacked in one column.
+
+    Args:
+        result: A result of the permutation null model.
+        scope: The scope it was computed at, which the subtitle names (baskets or members).
     """
     figure = new_figure(NULL_MODEL_HEIGHT_CM)
     figure.suptitle(
         f"Real data vs {result.repetitions:,} shuffles, seed {result.seed}\n"
-        f"Frequent pairs: in ≥ {result.min_pair_count} baskets together",
+        f"Frequent pairs: in ≥ {result.min_pair_count} {scope.unit} together",
         fontsize=TITLE_SIZE,
         color=TEXT_COLOUR,
     )
@@ -166,7 +172,7 @@ def _family_note(result: ValidationResult, strongest: PairDeviation | None) -> l
     else:
         p_value = p_values.positive
         lines = [
-            f"{strongest.first} and {strongest.second}",
+            f"{short_label(strongest.first)} and {short_label(strongest.second)}",
             f"z = {format_value(strongest.z_score)}",
             critical,
             f"Family-wise p = {p_value:.{P_VALUE_DIGITS}g}",

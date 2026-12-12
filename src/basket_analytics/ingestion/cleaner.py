@@ -1,7 +1,7 @@
 """Cleaning the raw basket rows (FR-2.2 to FR-2.7).
 
 ``DataCleaner.clean`` runs seven steps in a fixed order. Each step is a public method that
-takes a data frame and returns a new one (steps 2 to 4 also return the rows they
+takes a data frame and returns a new one (steps 2 to 5 also return the rows they
 quarantine); no step modifies its input. Quarantined rows keep their original three values
 plus a ``reason`` and are never silently dropped.
 """
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from basket_analytics.exceptions import InvalidInputError
 from basket_analytics.ingestion.loader import (
     DATE_COLUMN,
     ITEM_COLUMN,
@@ -18,13 +19,21 @@ from basket_analytics.ingestion.loader import (
     require_columns,
 )
 from basket_analytics.models import CleaningReport, StepRowCount
-from basket_analytics.validation import ISO_DATE_FORMAT, normalise_item_name, parse_positive_int
+from basket_analytics.validation import (
+    ISO_DATE_FORMAT,
+    MAX_QUANTITY,
+    check_date_format,
+    has_forbidden_character,
+    normalise_item_name,
+    parse_positive_int,
+)
 
 DEFAULT_DATE_FORMAT = "%d-%m-%Y"
 
 MISSING_VALUE = "missing_value"
 INVALID_MEMBER = "invalid_member"
 INVALID_DATE = "invalid_date"
+INVALID_ITEM = "invalid_item"
 
 REASON = "reason"
 BASKET_KEY = "basket_key"
@@ -84,7 +93,12 @@ class DataCleaner:
         Args:
             date_format: ``strptime`` format of the source dates. It must be explicit: letting
                 pandas guess would read ``05-01-2015`` as 1 May instead of 5 January.
+
+        Raises:
+            InvalidInputError: If ``date_format`` cannot hold a whole date (day, month and
+                year), so that a bad format is refused here instead of failing in pandas.
         """
+        check_date_format(date_format)
         self._date_format = date_format
 
     def clean(self, raw: pd.DataFrame) -> CleaningResult:
@@ -99,12 +113,13 @@ class DataCleaner:
 
         Raises:
             MissingColumnsError: If a required column is absent.
+            InvalidInputError: If more rows than a basket line may hold describe one line.
         """
         validated = self.validate_columns(raw)
         present, missing = self.reject_missing_values(validated)
         with_members, bad_members = self.parse_member_ids(present)
         dated, bad_dates = self.parse_dates(with_members)
-        named = self.normalise_item_names(dated)
+        named, bad_items = self.normalise_item_names(dated)
         merged = self.merge_duplicates(named)
         cleaned = self.add_basket_keys(merged)
 
@@ -119,12 +134,13 @@ class DataCleaner:
             missing_values=len(missing),
             invalid_members=len(bad_members),
             invalid_dates=len(bad_dates),
+            invalid_items=len(bad_items),
             duplicate_groups=int((merged[QUANTITY] > 1).sum()),
             merged_duplicates=len(named) - len(merged),
             normalised_names=_name_changes(named),
             quantity_distribution=_quantity_distribution(merged),
         )
-        rejected = pd.concat([missing, bad_members, bad_dates], ignore_index=True)
+        rejected = pd.concat([missing, bad_members, bad_dates, bad_items], ignore_index=True)
         return CleaningResult(cleaned=cleaned, rejected=rejected, report=report)
 
     def validate_columns(self, frame: pd.DataFrame) -> pd.DataFrame:
@@ -186,15 +202,45 @@ class DataCleaner:
         )
         return kept.astype({BASKET_DATE: str}), rejected
 
-    def normalise_item_names(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Step 5: add an ``item_name`` column: trimmed, single-spaced and lower-case."""
+    def normalise_item_names(self, frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Step 5: add an ``item_name`` column: trimmed, single-spaced and lower-case.
+
+        A name that still holds a control character or the basket separator ``;`` after
+        normalisation (the rule of ``InputValidator.validate_item_name``) is quarantined: it
+        could not be written to an Excel sheet or would make the transaction list ambiguous.
+
+        Returns:
+            The remaining rows and the quarantined rows (reason ``invalid_item``).
+        """
         names = frame[ITEM_COLUMN].map(normalise_item_name, na_action="ignore")
-        return frame.assign(**{ITEM_NAME: names})
+        forbidden = names.map(has_forbidden_character).astype(bool)
+        return _split(frame.assign(**{ITEM_NAME: names}), forbidden, INVALID_ITEM)
 
     def merge_duplicates(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Step 6: merge rows with the same member, date and item into one with a quantity."""
+        """Step 6: merge rows with the same member, date and item into one with a quantity.
+
+        A line may hold at most :data:`~basket_analytics.validation.MAX_QUANTITY` units, the
+        limit the database enforces. More rows than that for one line stop the cleaning:
+        every row is valid on its own, so quarantining them would misreport them as bad
+        values, and keeping only some would silently change the data. A file like that is
+        almost certainly broken (the real data have at most 4 rows for a line), so the user
+        is told which line it is.
+
+        Raises:
+            InvalidInputError: If a line would hold more than the limit, as on the Manage page.
+        """
         counts = frame.groupby(_LINE_KEYS, sort=True).size()
-        return counts.reset_index(name=QUANTITY)
+        merged = counts.reset_index(name=QUANTITY)
+        too_many = merged.loc[merged[QUANTITY] > MAX_QUANTITY]
+        if not too_many.empty:
+            member, day, item, rows = too_many.iloc[0].tolist()
+            lines = f" ({len(too_many):,} lines are over it)" if len(too_many) > 1 else ""
+            raise InvalidInputError(
+                f"The file has {rows:,} rows for member {member}, {day}, {item!r}, but one "
+                f"basket line may hold at most {MAX_QUANTITY:,}{lines}. Nothing was imported: "
+                "correct the file and load it again."
+            )
+        return merged
 
     def add_basket_keys(self, frame: pd.DataFrame) -> pd.DataFrame:
         """Step 7: add ``basket_key`` (``member_date``) and put the output in its final shape.

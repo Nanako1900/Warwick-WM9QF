@@ -38,13 +38,24 @@ LINE_COLUMNS = (
 )
 """Columns of a table of basket lines, the fields of :class:`BasketLine` in order."""
 
-INDEPENDENT_LIFT = 1.0
-"""Lift of two items bought independently of each other."""
+NEAR_INDEPENDENCE_LOW = 0.9
+NEAR_INDEPENDENCE_HIGH = 1.1
+"""A lift from 0.9 to 1.1 is read as near independence (a lift of 1). Chosen by hand: within a
+tenth of 1 the items are bought together hardly more or less often than if they were
+independent, too little to call either way."""
 
 ABOVE_INDEPENDENCE = "above independence"
-AT_OR_BELOW_INDEPENDENCE = "not above independence"
+NEAR_INDEPENDENCE = "near independence"
+BELOW_INDEPENDENCE = "below independence"
 NOT_VALIDATED = "not validated"
 """Shown in the verdict column when no validation result describes the current data."""
+
+NOT_TESTED = "not tested"
+"""Shown in the verdict column for a pair below the validation's frequent-pair threshold.
+
+The threshold and its unit are given in the note under the table: with them in every cell the
+column would make the widest recommendation tables (long item names, k = 50) wider than the
+page at 1440 px, since :func:`text_column_widths` sizes a column by its longest text."""
 
 INDICATOR_COLUMNS = (
     "measure",
@@ -71,6 +82,13 @@ CHAR_WIDTH_PX = 8
 CELL_PADDING_PX = 24
 MAX_TEXT_WIDTH_PX = 500
 """The widest Streamlit makes a column by itself; longer texts are cut as before."""
+
+PAGE_WIDTH_PX = 978
+"""Width a table shows without scrolling sideways in a window 1440 px wide (the main column
+inside the table's border, measured in the browser)."""
+
+RECORD_FITTED_COLUMNS = ("params", "detail")
+"""The activity-log columns cut to fit the page; the log file keeps every record in full."""
 
 _TOGETHER = {Scope.BASKET: "baskets_together", Scope.MEMBER: "members_together"}
 _SHORT_VERDICTS = {AdjustedPVerdict.BORDERLINE: "borderline"}
@@ -156,6 +174,7 @@ def cleaning_summary_frame(report: CleaningReport) -> pd.DataFrame:
         ("Rejected: missing value", report.missing_values),
         ("Rejected: invalid member number", report.invalid_members),
         ("Rejected: invalid date", report.invalid_dates),
+        ("Rejected: invalid item name", report.invalid_items),
         ("Duplicate groups", report.duplicate_groups),
         ("Merged duplicate rows", report.merged_duplicates),
         ("Basket lines", report.basket_lines),
@@ -188,7 +207,9 @@ def recommendation_frame(rows: Sequence[AnnotatedRecommendation], scope: Scope) 
 
     Every row has the co-occurrence count, confidence, lift and how the lift compares with
     independence, then the z-score, family-wise adjusted p-value and verdict of the pair; the
-    last three are empty (verdict :data:`NOT_VALIDATED`) without a current validation.
+    last three are empty (verdict :data:`NOT_VALIDATED`) without a current validation. A pair
+    below the validation's threshold keeps its z-score but has no adjusted p-value, and its
+    verdict is :data:`NOT_TESTED`.
     """
     records = [
         {
@@ -199,7 +220,7 @@ def recommendation_frame(rows: Sequence[AnnotatedRecommendation], scope: Scope) 
             "lift_reading": lift_reading(row.recommendation.lift),
             "z_score": None if row.deviation is None else row.deviation.z_score,
             "adjusted_p": row.adjusted_p,
-            "verdict": NOT_VALIDATED if row.verdict is None else verdict_label(row.verdict),
+            "verdict": _verdict_text(row),
         }
         for row in rows
     ]
@@ -212,9 +233,17 @@ def verdict_label(verdict: AdjustedPVerdict) -> str:
     return _SHORT_VERDICTS.get(verdict, verdict.value)
 
 
+def _verdict_text(row: AnnotatedRecommendation) -> str:
+    if row.verdict is not None:
+        return verdict_label(row.verdict)
+    return NOT_VALIDATED if row.pair_threshold is None else NOT_TESTED
+
+
 def lift_reading(lift: float) -> str:
-    """Whether a lift is above that of independent items."""
-    return ABOVE_INDEPENDENCE if lift > INDEPENDENT_LIFT else AT_OR_BELOW_INDEPENDENCE
+    """Whether a lift is above, near or below that of independent items."""
+    if lift > NEAR_INDEPENDENCE_HIGH:
+        return ABOVE_INDEPENDENCE
+    return NEAR_INDEPENDENCE if lift >= NEAR_INDEPENDENCE_LOW else BELOW_INDEPENDENCE
 
 
 def hubs_frame(hubs: Sequence[HubItem]) -> pd.DataFrame:
@@ -280,9 +309,9 @@ def with_visible_nulls(
     """The table with every column that holds a missing value written out as text.
 
     A dashboard table can only show a missing value as "None". The columns that hold one are
-    therefore written as the command line writes its tables: ``NULL`` for a missing value,
-    whole numbers with thousands separators (except identifiers), fractions with four decimals,
-    or the printf-style format of the column in ``formats``.
+    therefore written out as text: ``NULL`` for a missing value, and the numbers as the command
+    line writes them, whole numbers with thousands separators (except identifiers), fractions
+    with four decimals, or the printf-style format of the column in ``formats``.
 
     Returns:
         The table (the same object if nothing is missing, otherwise a copy) and the names of
@@ -304,8 +333,8 @@ def with_visible_nulls(
 
 
 def records_frame(records: Sequence[ActivityRecord]) -> pd.DataFrame:
-    """Activity-log records, one row each, in the order given."""
-    columns = ["timestamp", "level", "operation", "params", "result", "detail"]
+    """Activity-log records, one row each, in the order given, the outcome before the inputs."""
+    columns = ["timestamp", "level", "operation", "result", "params", "detail"]
     return pd.DataFrame([asdict(record) for record in records], columns=columns)
 
 
@@ -321,12 +350,15 @@ def _indicator_row(comparison: IndicatorComparison) -> tuple[object, ...]:
     )
 
 
-def text_column_widths(frame: pd.DataFrame) -> dict[str, int]:
+def text_column_widths(frame: pd.DataFrame, fitted: Sequence[str] = ()) -> dict[str, int]:
     """A display width in pixels for every text column, wide enough for its longest text.
 
     Streamlit sizes a column by measuring some of its cells, and it cut "not above
     independence" to "not above independen". Each text column therefore gets an explicit
-    width from its longest text or header, up to :data:`MAX_TEXT_WIDTH_PX`.
+    width from its longest text or header, up to :data:`MAX_TEXT_WIDTH_PX`. The columns in
+    ``fitted`` share what the other text columns leave of :data:`PAGE_WIDTH_PX`, narrowest
+    first, so that their long texts are cut rather than push the columns after them off the
+    page; none becomes narrower than its header.
     """
     widths: dict[str, int] = {}
     for column in frame.columns:
@@ -335,6 +367,12 @@ def text_column_widths(frame: pd.DataFrame) -> dict[str, int]:
             continue
         longest = max([len(str(column)), *(len(str(value)) for value in values)])
         widths[str(column)] = min(longest * CHAR_WIDTH_PX + CELL_PADDING_PX, MAX_TEXT_WIDTH_PX)
+    shared = sorted((name for name in fitted if name in widths), key=widths.__getitem__)
+    remaining = PAGE_WIDTH_PX - sum(widths[name] for name in widths if name not in shared)
+    for index, name in enumerate(shared):
+        share = remaining // (len(shared) - index)
+        widths[name] = max(min(widths[name], share), len(name) * CHAR_WIDTH_PX + CELL_PADDING_PX)
+        remaining -= widths[name]
     return widths
 
 

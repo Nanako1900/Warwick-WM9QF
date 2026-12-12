@@ -2,10 +2,11 @@
 
 Runs :class:`~basket_analytics.analytics.benchmark_service.BenchmarkService` with the
 ``[benchmark]`` settings of the configuration (FR-5.6, FR-3.14, NFR-11) and prints four tables,
-with times in milliseconds: graph construction, the bounded heap against a full sort, the
-lookups with and without their indexes, and the SQL self-join Q08 against the in-memory graph.
-With the default settings this took about ten seconds on the full dataset on the
-development machine.
+with times in milliseconds: graph construction, the bounded heap against a full sort (with the
+candidates in random and in ascending order), the lookups with and without their indexes, and
+the SQL self-join Q08 against reading the baskets from the database and building the graph
+from them. The evidence directories are checked before anything is timed, so one that cannot
+be written fails at once.
 
 Files under ``<evidence_dir>/algorithms/``:
 
@@ -20,7 +21,8 @@ Files under ``<evidence_dir>/sql/``:
 
 - ``benchmark_lookups.csv``: each lookup at each scale, with and without its index, the
   speed-up and both query plans;
-- ``benchmark_pairs.csv``: Q08 against the graph at each scale, and whether they agree.
+- ``benchmark_pairs.csv``: Q08, reading the baskets and building the graph at each scale,
+  and whether Q08 and the graph agree.
 
 The CSV files hold times in seconds at full precision.
 """
@@ -41,7 +43,7 @@ from basket_analytics.analytics.benchmark_service import (
 )
 from basket_analytics.config import AppConfig, BenchmarkSettings
 from basket_analytics.exceptions import ExportError
-from basket_analytics.export.exporters import CsvExporter
+from basket_analytics.export.exporters import CsvExporter, prepare_directory
 from basket_analytics.storage.database import DatabaseManager
 from basket_analytics.storage.queries import QueryLibrary
 from basket_analytics.storage.repository import BasketRepository
@@ -77,12 +79,16 @@ MS_PER_SECOND = 1_000
 GRAPH_TITLE = "Graph construction"
 TOP_K_TITLE = "Top-k: bounded heap against a full sort"
 LOOKUPS_TITLE = "Lookups with and without indexes"
-PAIRS_TITLE = "Item pairs: SQL self-join (Q08) against the graph"
+PAIRS_TITLE = "Item pairs: SQL self-join (Q08) against reading the baskets and building the graph"
 SYNTHETIC_NOTE = (
     "Every experiment runs on synthetic baskets. At scale s there are s times as many baskets "
-    "of each size as the real data has, so the basket sizes follow the real distribution; "
-    "they reuse the real (member, date) keys, and each basket's items are drawn by the real "
-    "item frequencies (the number of baskets holding each item). "
+    "of each size as the real data has, so the basket sizes follow the real distribution, and "
+    "each basket's items are drawn by the real item frequencies (the number of baskets holding "
+    "each item). The baskets form s copies of the real (member, date) keys: the first copy "
+    "keeps the real members, every further copy gives its baskets new member numbers, and all "
+    "keep the real dates. A date range and an item are therefore in about s times as many "
+    "baskets at scale s, while each member, the busiest included, has the same number at "
+    "every scale. "
     "The generator assumes that items are independent of each other given the basket size, "
     "so popular items stay popular but the real associations between items are not "
     "reproduced, and the pair counts differ from those of the real data."
@@ -142,9 +148,11 @@ def benchmark_and_save(repository: BasketRepository, config: AppConfig) -> Bench
         InvalidInputError: If a ``[benchmark]`` setting is impossible for the data.
         ExportError: If a file cannot be written.
     """
-    report = BenchmarkService(repository, config.benchmark).run()
-    algorithms = config.paths.evidence_dir / ALGORITHMS_DIR
-    sql = config.paths.evidence_dir / SQL_DIR
+    service = BenchmarkService(repository, config.benchmark)
+    service.require_data()
+    algorithms = prepare_directory(config.paths.evidence_dir / ALGORITHMS_DIR)
+    sql = prepare_directory(config.paths.evidence_dir / SQL_DIR)
+    report = service.run()
     csv = CsvExporter()
     files = [
         *csv.export({"graph_build": _frame(report.graph_build)}, algorithms / GRAPH_BUILD_CSV),
@@ -210,9 +218,18 @@ def _graph_table(rows: Sequence[GraphBuildTiming]) -> _Table:
 
 
 def _top_k_table(rows: Sequence[TopKTiming]) -> _Table:
-    columns = ("candidates", "k", "heap_ms", "sort_ms", "heap_peak_bytes", "sort_peak_bytes")
+    columns = (
+        "order",
+        "candidates",
+        "k",
+        "heap_ms",
+        "sort_ms",
+        "heap_peak_bytes",
+        "sort_peak_bytes",
+    )
     values = tuple(
         (
+            r.order,
             r.candidates,
             r.k,
             _ms(r.heap_seconds),
@@ -244,7 +261,7 @@ def _lookups_table(scales: Sequence[ScaleResult]) -> _Table:
 
 
 def _pairs_table(scales: Sequence[ScaleResult]) -> _Table:
-    columns = ("scale", "baskets", "basket_lines", "pairs", "sql_ms", "graph_ms", "agrees")
+    columns = ("scale", "baskets", "basket_lines", "pairs", "sql_ms", "read_ms", "graph_ms")
     values = tuple(
         (
             r.scale,
@@ -252,12 +269,13 @@ def _pairs_table(scales: Sequence[ScaleResult]) -> _Table:
             r.sql.basket_lines,
             r.sql.pairs,
             _ms(r.sql.seconds),
+            _ms(r.read_seconds),
             _ms(r.graph.seconds),
             "yes" if r.agrees else "no",
         )
         for r in scales
     )
-    return _Table(PAIRS_TITLE, columns, values)
+    return _Table(PAIRS_TITLE, (*columns, "agrees"), values)
 
 
 def _sql_sections(report: BenchmarkReport) -> list[str]:
@@ -320,6 +338,7 @@ def _pairs_frame(report: BenchmarkReport) -> pd.DataFrame:
                 "basket_lines": row.sql.basket_lines,
                 "pairs": row.sql.pairs,
                 "sql_seconds": row.sql.seconds,
+                "read_seconds": row.read_seconds,
                 "graph_seconds": row.graph.seconds,
                 "agrees": row.agrees,
             }
