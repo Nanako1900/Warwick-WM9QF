@@ -82,6 +82,21 @@ def test_add_line_rejects_invalid_values_without_writing(
     assert repository.data_version() == version
 
 
+@pytest.mark.parametrize(
+    "day", [date(1999, 12, 31), date(1900, 1, 1), date.max], ids=["1999", "1900", "after-today"]
+)
+def test_add_line_refuses_a_day_outside_the_basket_dates_without_writing(
+    repository: BasketRepository, day: date
+):
+    version = repository.data_version()
+
+    with pytest.raises(InvalidInputError, match=r"Basket date must be from 2000-01-01 to today"):
+        repository.add_line(9, day, "honey")  # a new member, item and basket: none is created
+
+    assert data_counts(repository) == TINY_COUNTS
+    assert repository.data_version() == version
+
+
 def test_repo_12_update_quantity(repository: BasketRepository):
     repository.update_quantity(1, MILK, 7)
 

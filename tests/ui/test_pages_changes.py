@@ -1,13 +1,15 @@
 """Dashboard tests of the pages that change or compute things (FR-6.5 to FR-6.9).
 
-Manage: add a line and find it on Browse, an invalid date, a new item that needs
-confirmation, quantity, replace, delete line and basket, rename with its confirmation.
+Manage: add a line and find it on Browse, an invalid date, a date before 2000, a new item
+that needs confirmation, quantity, replace, delete line and basket, rename with its
+confirmation.
 Relationships: recommendations with and without a saved validation, the empty case, and
 running the validation from the page. Analytics: figures and exports. Activity log: records
 without tracebacks. Data: ``tiny_clean.csv`` (tests/fixtures/README.md); basket 2 is
 member 2 on 2015-01-05 with bread, butter, jam and milk.
 """
 
+import re
 from collections.abc import Callable, Iterable
 from datetime import date
 from types import MappingProxyType
@@ -98,6 +100,26 @@ def test_ui_02_an_invalid_date_is_explained_and_nothing_is_added(
     assert "| WARNING | operation=add_line" in log  # refused input, not a fault of the system
     assert "result=failure" in log
     assert "Traceback" not in log  # a refused request needs no traceback
+
+
+@pytest.mark.usefixtures("loaded")
+def test_a_date_before_2000_is_explained_and_nothing_is_added(
+    config: AppConfig, open_page: OpenPage
+):
+    app = add_line(open_page("web_pages/manage.py"), "7", "1900-01-01", "milk")
+
+    assert not app.exception
+    [error] = texts(app.error)
+    # Today's date is part of the message; only its form is checked, not the clock.
+    assert re.fullmatch(
+        r"Basket date must be from 2000-01-01 to today \(\d{4}-\d{2}-\d{2}\), got 1900-01-01\.",
+        error,
+    )
+    assert store(config).count_lines(BasketFilter()) == 11
+    assert store(config).table_counts()["baskets"] == 4
+    log = log_text(config)
+    assert "| WARNING | operation=add_line" in log
+    assert "Traceback" not in log
 
 
 @pytest.mark.usefixtures("loaded")

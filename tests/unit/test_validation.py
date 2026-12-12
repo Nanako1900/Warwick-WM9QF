@@ -8,11 +8,14 @@ from basket_analytics.exceptions import InvalidInputError
 from basket_analytics.validation import (
     MAX_ITEM_NAME_LENGTH,
     MAX_QUANTITY,
+    MIN_BASKET_DATE,
     SQLITE_MAX_INTEGER,
     InputValidator,
     normalise_item_name,
     parse_positive_int,
 )
+
+TODAY = date(2016, 3, 1)  # a fixed "today", so the basket-date tests never read the clock
 
 
 @pytest.fixture
@@ -58,6 +61,63 @@ def test_date_accepts_iso_and_date_objects(
 def test_date_rejects_invalid(validator: InputValidator, raw: str):
     with pytest.raises(InvalidInputError, match="Date"):
         validator.validate_date(raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (MIN_BASKET_DATE, date(2000, 1, 1)),
+        ("2000-01-01", date(2000, 1, 1)),
+        (date(2015, 7, 21), date(2015, 7, 21)),
+        (TODAY, TODAY),
+        (" 2016-03-01 ", TODAY),
+    ],
+    ids=["minimum", "minimum-as-text", "inside", "today", "today-as-text"],
+)
+def test_basket_date_accepts_every_day_from_the_minimum_to_today(
+    validator: InputValidator, raw: str | date, expected: date
+):
+    assert validator.validate_basket_date(raw, today=TODAY) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        (date(1999, 12, 31), "1999-12-31"),
+        ("1999-12-31", "1999-12-31"),
+        (date(2016, 3, 2), "2016-03-02"),
+        ("2016-03-02", "2016-03-02"),
+        ("1900-01-01", "1900-01-01"),
+        ("0215-01-05", "0215-01-05"),
+        (date.max, "9999-12-31"),
+    ],
+    ids=[
+        "day-before-minimum",
+        "day-before-minimum-as-text",
+        "day-after-today",
+        "day-after-today-as-text",
+        "1900",
+        "year-typed-0215",
+        "last-representable-day",
+    ],
+)
+def test_basket_date_outside_the_minimum_and_today_is_refused_with_both_bounds(
+    validator: InputValidator, raw: str | date, shown: str
+):
+    with pytest.raises(InvalidInputError) as refused:
+        validator.validate_basket_date(raw, today=TODAY)
+
+    assert str(refused.value) == (
+        f"Basket date must be from 2000-01-01 to today (2016-03-01), got {shown}."
+    )
+
+
+@pytest.mark.parametrize("raw", ["2015-02-30", "05-01-2015", "", "tomorrow"])
+def test_basket_date_that_is_not_a_date_keeps_the_calendar_date_message(
+    validator: InputValidator, raw: str
+):
+    with pytest.raises(InvalidInputError, match="Date must be a real calendar date in the form"):
+        validator.validate_basket_date(raw, today=TODAY)
 
 
 @pytest.mark.parametrize(("raw", "expected"), [("3", 3), (1, 1), (" 12 ", 12)])

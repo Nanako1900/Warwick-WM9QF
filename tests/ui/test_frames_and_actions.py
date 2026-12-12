@@ -377,6 +377,13 @@ def test_add_line_inputs_are_checked_before_anything_runs(
     assert repository.count_lines(BasketFilter()) == 11
 
 
+@pytest.mark.parametrize("day", ["1999-12-31", "1900-01-01", "9999-12-31"])
+def test_add_line_refuses_a_day_before_2000_or_after_today(repository: BasketRepository, day: str):
+    with pytest.raises(InvalidInputError, match=rf"from 2000-01-01 to today \(.*\), got {day}\.$"):
+        manage_actions.plan_add_line(repository, "7", day, EXISTING_MILK, 1)
+    assert repository.count_lines(BasketFilter()) == 11
+
+
 def test_line_plans_need_a_line(repository: BasketRepository):
     with pytest.raises(InvalidInputError, match="Choose a line"):
         manage_actions.plan_update_quantity(repository, None, 2)
