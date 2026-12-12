@@ -168,7 +168,8 @@ class BasketWriter:
 
         Args:
             member_id: A positive member number.
-            basket_date: The day of the basket.
+            basket_date: The day of the basket, from
+                :data:`~basket_analytics.validation.MIN_BASKET_DATE` to today.
             item_name: The item; normalised (trimmed, single spaces, lower case) first.
             quantity: How many to add, at least 1.
 
@@ -181,7 +182,7 @@ class BasketWriter:
             StorageError: If the database does not exist or cannot be written.
         """
         member = _VALIDATOR.validate_member_id(member_id)
-        day = _VALIDATOR.validate_date(basket_date).isoformat()
+        day = _VALIDATOR.validate_basket_date(basket_date).isoformat()
         name = _VALIDATOR.validate_item_name(item_name)
         amount = _VALIDATOR.validate_quantity(quantity)
         with translate_errors("Adding a basket line"), self._database.transaction() as db:

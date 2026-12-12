@@ -228,8 +228,10 @@ disk or on a control character an Excel sheet cannot store, leaves the previous 
   are created if they do not exist; adding an item the basket already holds increases its
   quantity. A line holds 1 to 1,000 units (`MAX_QUANTITY` in `validation.py`): a request that
   would take it past 1,000 is refused and changes nothing, and replacing an item cannot merge
-  two lines beyond it either. Items are picked from the existing list; a new item needs the **New item** box ticked
-  and a second confirmation. An item name may not contain a control character or `;`, which
+  two lines beyond it either. The date must be from 2000-01-01 (`MIN_BASKET_DATE` in
+  `validation.py`) to today; any other date is refused and changes nothing, while the import
+  loads the dates of a file as they are. Items are picked from the existing list; a new item
+  needs the **New item** box ticked and a second confirmation. An item name may not contain a control character or `;`, which
   separates the items of a basket in the AI-ready export; the import quarantines such a row
   (reason `invalid_item`).
 - *Change or delete lines of a basket*: enter a basket number (the `basket_id` column on the
@@ -462,7 +464,7 @@ the graph algorithms listed in `algorithms/recommend.py`.
 | FR-3.3 | Retrieve by member, item, date and date range | `storage/reader.py` `BasketReader.find_lines`; `storage/filters.py` | `unit/test_repository_reads.py` (`test_repo_05_*`) | Browse page |
 | FR-3.4 | Update a line's quantity (1 to 1,000) | `BasketWriter.update_quantity`; `validation.py` `MAX_QUANTITY`; `storage/schema.sql` | `unit/test_repository_writes.py` (`test_repo_12_*`, `test_a_quantity_above_the_largest_quantity_cannot_be_set`); `unit/test_database.py::test_db_04_constraints_reject_invalid_writes`; `ui/test_pages_changes.py::test_change_a_quantity` | Manage page |
 | FR-3.5 | Delete one line, or a whole basket with its lines | `BasketWriter.delete_line`, `delete_basket` | `unit/test_repository_writes.py` (`test_repo_13_*`, `test_repo_14_*`); `ui/test_pages_changes.py` (`test_delete_a_*`) | Manage page |
-| FR-3.6 | Add a purchase for an existing or a new member | `BasketWriter.add_line` | `unit/test_repository_writes.py` (`test_repo_10_*`, `test_repo_11_*`); `ui/test_pages_changes.py::test_ui_02_an_added_line_can_be_found_on_browse` | Manage page |
+| FR-3.6 | Add a purchase for an existing or a new member, dated from 2000-01-01 to today | `BasketWriter.add_line`; `validation.py` `MIN_BASKET_DATE`, `InputValidator.validate_basket_date` | `unit/test_repository_writes.py` (`test_repo_10_*`, `test_repo_11_*`, `test_add_line_refuses_a_day_outside_the_basket_dates_without_writing`); `unit/test_validation.py` (`test_basket_date_*`); `ui/test_pages_changes.py` (`test_ui_02_an_added_line_can_be_found_on_browse`, `test_a_date_before_2000_is_explained_and_nothing_is_added`) | Manage page |
 | FR-3.7 | Summary queries | Q01 to Q07 in `storage/queries.py` `QueryLibrary` | `unit/test_queries.py`; `integration/test_golden_analytics.py` | `evidence/sql/named_queries.md`, `Q01.csv` to `Q07.csv`; SQL page |
 | FR-3.8 | Indexes for retrieval by member, date and item | `storage/schema.sql`: `UNIQUE (member_id, basket_date)`, `idx_baskets_date`, `idx_basket_items_item` | `integration/test_query_plans.py` | `evidence/sql/query_plans.csv`; plans in `named_queries.md` |
 | FR-3.9 | Every value in SQL is a bound parameter | Placeholders throughout `storage/`; `storage/filters.py` `WhereClause` | `unit/test_filters.py`; `unit/test_repository_reads.py::test_repo_08_filter_text_is_plain_text`; `unit/test_architecture.py` (SQL only in `storage/`) | — |

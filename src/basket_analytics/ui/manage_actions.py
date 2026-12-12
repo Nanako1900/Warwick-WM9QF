@@ -43,7 +43,7 @@ def plan_add_line(
     """Add a line to a member's basket for a day; a new item needs confirmation (FR-3.6)."""
     validator = InputValidator()
     member_id = validator.validate_member_id(member)
-    basket_date = validator.validate_date(day)
+    basket_date = validator.validate_basket_date(day)
     name = chosen_item(item.existing, item.new_item, item.new_name, validator)
     amount = validator.validate_quantity(quantity)
     action = partial(_add_line, store, member_id, basket_date, name, amount)

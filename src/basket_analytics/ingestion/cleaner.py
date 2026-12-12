@@ -188,7 +188,8 @@ class DataCleaner:
 
         Like ``strptime``, the parser accepts day and month without zero padding
         (``5-1-2015``). No plausibility range is enforced: any real calendar date matching
-        the format is accepted, for example ``01-01-1500``.
+        the format is accepted, for example ``01-01-1500``. A date typed on the Manage page is
+        limited by ``InputValidator.validate_basket_date``, while a file is loaded as it is.
 
         Returns:
             The remaining rows and the quarantined rows (reason ``invalid_date``).

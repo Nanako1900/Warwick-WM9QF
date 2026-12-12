@@ -32,6 +32,9 @@ literal 1000."""
 
 ISO_DATE_FORMAT = "%Y-%m-%d"
 
+MIN_BASKET_DATE = date(2000, 1, 1)
+"""Earliest day of a basket typed by hand: an earlier year is a typing error, as 0215 for 2015."""
+
 ITEM_SEPARATOR = ";"
 """Joins the item names of one basket in the AI-ready transaction list, so no name holds it."""
 
@@ -148,6 +151,21 @@ class InputValidator:
         except ValueError as error:
             message = f"Date must be a real calendar date in the form YYYY-MM-DD, got {value!r}."
             raise InvalidInputError(message) from error
+
+    def validate_basket_date(self, value: str | date, today: date | None = None) -> date:
+        """Return the day of a basket typed by hand, from :data:`MIN_BASKET_DATE` to today.
+
+        A day after today has not happened yet. ``today`` defaults to the current date; tests
+        pass it so that they never depend on the clock.
+        """
+        day = self.validate_date(value)
+        latest = date.today() if today is None else today
+        if not MIN_BASKET_DATE <= day <= latest:
+            raise InvalidInputError(
+                f"Basket date must be from {MIN_BASKET_DATE.isoformat()} to today "
+                f"({latest.isoformat()}), got {day.isoformat()}."
+            )
+        return day
 
     def validate_item_name(self, value: str) -> str:
         """Return the normalised form of an item name."""
