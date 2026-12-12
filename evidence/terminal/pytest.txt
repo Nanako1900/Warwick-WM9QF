@@ -1,79 +1,86 @@
 $ uv run pytest --cov --cov-report=term-missing --no-header
 ============================= test session starts ==============================
-collected 1730 items
+collected 2047 items
 
 tests/integration/test_algorithm_service.py ............................ [  1%]
-..                                                                       [  1%]
-tests/integration/test_benchmark_service.py ......                       [  2%]
-tests/integration/test_cli.py ..........................                 [  3%]
-tests/integration/test_cli_benchmark.py ............                     [  4%]
-tests/integration/test_cli_charts_validate.py ............               [  4%]
+.......                                                                  [  1%]
+tests/integration/test_benchmark_service.py .......                      [  2%]
+tests/integration/test_cli.py ..................................         [  3%]
+tests/integration/test_cli_benchmark.py .............                    [  4%]
+tests/integration/test_cli_charts_validate.py ................           [  5%]
 tests/integration/test_cli_paths.py .....                                [  5%]
 tests/integration/test_console_real.py ............................      [  6%]
 tests/integration/test_cross_validation.py ............................. [  8%]
 ...................                                                      [  9%]
-tests/integration/test_golden_algorithms.py ............................ [ 11%]
-                                                                         [ 11%]
-tests/integration/test_golden_analytics.py ................              [ 12%]
-tests/integration/test_golden_charts.py .........                        [ 12%]
-tests/integration/test_golden_cleaning.py ......                         [ 13%]
-tests/integration/test_golden_ingest.py .......                          [ 13%]
-tests/integration/test_pipeline.py ........                              [ 13%]
-tests/integration/test_query_plans.py ........                           [ 14%]
-tests/property/test_graph_properties.py .....                            [ 14%]
-tests/property/test_heap_properties.py ...                               [ 14%]
-tests/property/test_synthetic_baskets_properties.py ..                   [ 14%]
-tests/ui/test_dashboard_settings.py ......                               [ 15%]
-tests/ui/test_form_inputs_and_wording.py ............................    [ 16%]
-tests/ui/test_frames_and_actions.py .........................            [ 18%]
-tests/ui/test_pages.py ........................................          [ 20%]
-tests/ui/test_pages_changes.py ......................                    [ 21%]
-tests/ui/test_relationships_reach.py ........                            [ 22%]
-tests/ui/test_tables_and_layout.py .....                                 [ 22%]
-tests/unit/test_activity_log.py ...................                      [ 23%]
-tests/unit/test_architecture.py ........................................ [ 26%]
-........................................................................ [ 30%]
-........................................................................ [ 34%]
-........................................................................ [ 38%]
+tests/integration/test_cross_validation_after_edits.py ....              [  9%]
+tests/integration/test_golden_algorithms.py ............................ [ 10%]
+                                                                         [ 10%]
+tests/integration/test_golden_analytics.py ................              [ 11%]
+tests/integration/test_golden_charts.py .........                        [ 11%]
+tests/integration/test_golden_cleaning.py ......                         [ 12%]
+tests/integration/test_golden_ingest.py .......                          [ 12%]
+tests/integration/test_pipeline.py ........                              [ 12%]
+tests/integration/test_query_plans.py ........                           [ 13%]
+tests/property/test_graph_properties.py .....                            [ 13%]
+tests/property/test_heap_properties.py ...                               [ 13%]
+tests/property/test_synthetic_baskets_properties.py ..                   [ 13%]
+tests/ui/test_activity_records.py .....                                  [ 14%]
+tests/ui/test_dashboard_settings.py ......                               [ 14%]
+tests/ui/test_form_inputs_and_wording.py ............................... [ 15%]
+...                                                                      [ 15%]
+tests/ui/test_frames_and_actions.py .................................... [ 17%]
+.                                                                        [ 17%]
+tests/ui/test_pages.py ................................................. [ 20%]
+..                                                                       [ 20%]
+tests/ui/test_pages_changes.py ..........................                [ 21%]
+tests/ui/test_relationships_reach.py ........                            [ 21%]
+tests/ui/test_tables_and_layout.py ......                                [ 22%]
+tests/unit/test_activity_log.py .........................                [ 23%]
+tests/unit/test_architecture.py ........................................ [ 25%]
+........................................................................ [ 28%]
+........................................................................ [ 32%]
+........................................................................ [ 35%]
+........................................................................ [ 39%]
 ........................................................................ [ 42%]
-......................................................                   [ 45%]
+.................................................................        [ 46%]
 tests/unit/test_association_validation.py .............................. [ 47%]
-........................                                                 [ 49%]
-tests/unit/test_basket_analytics.py .................................... [ 51%]
+...............................                                          [ 49%]
+tests/unit/test_basket_analytics.py .................................... [ 50%]
 ...........                                                              [ 51%]
-tests/unit/test_benchmark_charts.py .........                            [ 52%]
-tests/unit/test_benchmark_findings.py ...........................        [ 53%]
-tests/unit/test_charts.py .............................................  [ 56%]
-tests/unit/test_cleaner.py .....................................         [ 58%]
-tests/unit/test_config.py .............................................. [ 61%]
-........................                                                 [ 62%]
-tests/unit/test_console.py ......................................        [ 64%]
-tests/unit/test_console_refusals.py .................................... [ 66%]
-...................................                                      [ 68%]
+tests/unit/test_benchmark_charts.py .........                            [ 51%]
+tests/unit/test_benchmark_findings.py ................................   [ 53%]
+tests/unit/test_charts.py .............................................. [ 55%]
+.......                                                                  [ 56%]
+tests/unit/test_cleaner.py ............................................. [ 58%]
+.......                                                                  [ 58%]
+tests/unit/test_config.py .............................................. [ 60%]
+..........................................................               [ 63%]
+tests/unit/test_console.py ........................................      [ 65%]
+tests/unit/test_console_refusals.py .................................... [ 67%]
+...................................                                      [ 69%]
 tests/unit/test_database.py ............................................ [ 71%]
-...                                                                      [ 71%]
-tests/unit/test_exceptions_and_models.py ............                    [ 72%]
-tests/unit/test_exporters.py ...................                         [ 73%]
-tests/unit/test_familywise.py .......................................... [ 75%]
-.                                                                        [ 75%]
+.............................                                            [ 72%]
+tests/unit/test_exceptions_and_models.py ............                    [ 73%]
+tests/unit/test_exporters.py ...............................             [ 74%]
+tests/unit/test_familywise.py ...................................        [ 76%]
 tests/unit/test_filters.py ........................                      [ 77%]
-tests/unit/test_graph.py ........................................        [ 79%]
+tests/unit/test_graph.py ..........................................      [ 79%]
 tests/unit/test_heap.py ................................................ [ 82%]
-........                                                                 [ 82%]
-tests/unit/test_loader.py ...................                            [ 83%]
-tests/unit/test_metrics.py .........................                     [ 85%]
-tests/unit/test_paths.py ...                                             [ 85%]
-tests/unit/test_queries.py ............................................. [ 88%]
-...                                                                      [ 88%]
-tests/unit/test_repository.py ..................                         [ 89%]
+.................                                                        [ 82%]
+tests/unit/test_loader.py ......................                         [ 83%]
+tests/unit/test_metrics.py ...........................                   [ 85%]
+tests/unit/test_paths.py .......                                         [ 85%]
+tests/unit/test_queries.py ............................................. [ 87%]
+.........                                                                [ 88%]
+tests/unit/test_repository.py .....................                      [ 89%]
 tests/unit/test_repository_reads.py .................................... [ 91%]
-.............                                                            [ 92%]
-tests/unit/test_repository_writes.py ............................        [ 93%]
-tests/unit/test_sql_benchmark.py ...........                             [ 94%]
-tests/unit/test_validation.py .......................................... [ 96%]
-.................                                                        [ 97%]
+.............                                                            [ 91%]
+tests/unit/test_repository_writes.py .................................   [ 93%]
+tests/unit/test_sql_benchmark.py ...........                             [ 93%]
+tests/unit/test_validation.py .......................................... [ 95%]
+.............................                                            [ 97%]
 tests/unit/test_validation_store.py .................................... [ 99%]
-.                                                                        [100%]
+....................                                                     [100%]
 
 ================================ tests coverage ================================
 ______________ coverage: platform darwin, python 3.12.13-final-0 _______________
@@ -82,51 +89,53 @@ Name                                                     Stmts   Miss Branch BrP
 ----------------------------------------------------------------------------------------------------
 src/basket_analytics/__init__.py                             0      0      0      0   100%
 src/basket_analytics/__main__.py                             2      0      0      0   100%
-src/basket_analytics/activity_log.py                        85      0     14      0   100%
+src/basket_analytics/activity_log.py                        86      0     16      0   100%
 src/basket_analytics/algorithms/__init__.py                  0      0      0      0   100%
-src/basket_analytics/algorithms/benchmark.py               134      0     30      0   100%
-src/basket_analytics/algorithms/familywise.py              147      0     34      0   100%
-src/basket_analytics/algorithms/graph.py                   116      0     46      0   100%
+src/basket_analytics/algorithms/benchmark.py               145      0     34      0   100%
+src/basket_analytics/algorithms/familywise.py              134      0     30      0   100%
+src/basket_analytics/algorithms/graph.py                   125      0     48      0   100%
 src/basket_analytics/algorithms/heap.py                     77      0     26      0   100%
-src/basket_analytics/algorithms/metrics.py                  21      0      2      0   100%
-src/basket_analytics/algorithms/recommend.py                76      0     22      0   100%
+src/basket_analytics/algorithms/metrics.py                  23      0      2      0   100%
+src/basket_analytics/algorithms/recommend.py                80      0     22      0   100%
 src/basket_analytics/algorithms/significance.py            101      0     28      0   100%
-src/basket_analytics/algorithms/validation.py              108      0     20      0   100%
-src/basket_analytics/algorithms/validation_results.py      100      0      4      0   100%
+src/basket_analytics/algorithms/validation.py              120      0     24      0   100%
+src/basket_analytics/algorithms/validation_results.py      102      0      4      0   100%
 src/basket_analytics/analytics/__init__.py                   0      0      0      0   100%
-src/basket_analytics/analytics/algorithm_service.py        102      0      8      0   100%
-src/basket_analytics/analytics/basket_analytics.py          86      0     10      0   100%
-src/basket_analytics/analytics/benchmark_service.py        103      0      6      0   100%
-src/basket_analytics/analytics/validation_codec.py         106      0     24      0   100%
+src/basket_analytics/analytics/algorithm_service.py        105      0      8      0   100%
+src/basket_analytics/analytics/basket_analytics.py          84      0     10      0   100%
+src/basket_analytics/analytics/benchmark_service.py        119      0     10      0   100%
+src/basket_analytics/analytics/validation_codec.py         123      0     32      0   100%
 src/basket_analytics/analytics/validation_store.py          95      0     10      0   100%
-src/basket_analytics/config.py                             167      0     32      0   100%
-src/basket_analytics/exceptions.py                          16      0      0      0   100%
+src/basket_analytics/config.py                             114      0      8      0   100%
+src/basket_analytics/config_reader.py                      104      0     30      0   100%
+src/basket_analytics/exceptions.py                          18      0      0      0   100%
 src/basket_analytics/export/__init__.py                      0      0      0      0   100%
-src/basket_analytics/export/exporters.py                    93      0     16      0   100%
+src/basket_analytics/export/exporters.py                   151      0     34      0   100%
 src/basket_analytics/ingestion/__init__.py                   0      0      0      0   100%
-src/basket_analytics/ingestion/cleaner.py                   85      0      2      0   100%
-src/basket_analytics/ingestion/loader.py                    47      0      2      0   100%
-src/basket_analytics/models.py                             107      0      0      0   100%
-src/basket_analytics/paths.py                                7      0      2      0   100%
-src/basket_analytics/pipeline.py                            57      0      0      0   100%
+src/basket_analytics/ingestion/cleaner.py                   95      0      4      0   100%
+src/basket_analytics/ingestion/loader.py                    53      0      2      0   100%
+src/basket_analytics/models.py                             108      0      0      0   100%
+src/basket_analytics/paths.py                               21      0      6      0   100%
+src/basket_analytics/pipeline.py                            56      0      0      0   100%
 src/basket_analytics/storage/__init__.py                     0      0      0      0   100%
-src/basket_analytics/storage/console.py                     53      0     12      0   100%
-src/basket_analytics/storage/database.py                   124      0     12      0   100%
+src/basket_analytics/storage/console.py                     56      0     14      0   100%
+src/basket_analytics/storage/database.py                   161      0     10      0   100%
 src/basket_analytics/storage/filters.py                     70      0     16      0   100%
-src/basket_analytics/storage/queries.py                     56      0      2      0   100%
+src/basket_analytics/storage/queries.py                     58      0      2      0   100%
 src/basket_analytics/storage/reader.py                     112      0     16      0   100%
 src/basket_analytics/storage/repository.py                   8      0      0      0   100%
+src/basket_analytics/storage/schema_upgrade.py              34      0      8      0   100%
 src/basket_analytics/storage/sql_benchmark.py              114      0     10      0   100%
 src/basket_analytics/storage/store.py                       10      0      0      0   100%
-src/basket_analytics/storage/writer.py                     126      0     20      0   100%
-src/basket_analytics/validation.py                          53      0     18      0   100%
+src/basket_analytics/storage/writer.py                     134      0     22      0   100%
+src/basket_analytics/validation.py                          77      0     22      0   100%
 src/basket_analytics/visualisation/__init__.py               0      0      0      0   100%
-src/basket_analytics/visualisation/benchmark_charts.py      67      0      6      0   100%
-src/basket_analytics/visualisation/charts.py               134      0     22      0   100%
+src/basket_analytics/visualisation/benchmark_charts.py      83      0      8      0   100%
+src/basket_analytics/visualisation/charts.py               140      0     22      0   100%
 src/basket_analytics/visualisation/network.py               75      0      6      0   100%
-src/basket_analytics/visualisation/null_model.py           107      0     22      0   100%
-src/basket_analytics/visualisation/style.py                 78      0      6      0   100%
+src/basket_analytics/visualisation/null_model.py           108      0     22      0   100%
+src/basket_analytics/visualisation/style.py                 86      0      8      0   100%
 ----------------------------------------------------------------------------------------------------
-TOTAL                                                     3225      0    506      0   100%
+TOTAL                                                     3567      0    574      0   100%
 Required test coverage of 85.0% reached. Total coverage: 100.00%
-============================ 1730 passed in 53.04s =============================
+============================ 2047 passed in 56.43s =============================

@@ -1,0 +1,37 @@
+$ uv run basket-analytics validate --scope member
+Permutation null model at member level: 1,000 shuffles, seed 20261209; frequent pairs share at least 30 members. Computed 2026-12-12 04:42 UTC.
+
+Real data against the shuffles
+  measure                  real  shuffled_min  shuffled_mean  shuffled_max  percentile  within_chance
+  pairs                   1,476         1,427      1,461.498         1,501      89.600  yes
+  lift_above_one          1,368         1,318      1,360.096         1,408      70.850  yes
+  max_lift                1.949         1.687          1.958         2.807          56  yes
+  distinct_lines         34,766        34,561     34,717.047        34,873      85.050  yes
+  edge_weight           175,434       172,885    174,905.771       176,691      80.400  yes
+  merged_duplicates       3,999         3,892      4,047.953         4,204      14.950  yes
+  edges                   9,824         9,718      9,875.082         9,992      11.350  yes
+  frequent_pair_weight  120,865       117,925    120,036.255       122,180      89.900  yes
+
+Frequent-pair family (pairs in at least the threshold number of members)
+  critical value, upper                                        4.397
+  critical value, lower                                       -3.704
+  pairs tested                                                 1,476
+  beyond chance (adjusted p below 0.01)                            0
+  borderline (adjusted p from 0.01 to below 0.1)                   0
+  within chance (adjusted p 0.1 or more)                       1,476
+  |z| of 2 or more, before allowing for multiple comparisons      85
+
+Strongest frequent pair
+  pair                    beverages and white bread
+  members together        41 (shuffled mean 24.7)
+  z-score                 3.48
+  family-wise adjusted p  0.667
+  verdict                 within chance
+
+Among pairs bought together in at least 30 members, the data give no reliable evidence that any pair is bought together more often than chance would give. The strongest, beverages and white bread (z = 3.48, family-wise adjusted p = 0.667), is within chance, which is not enough to claim an association.
+
+Wrote 4 files:
+  evidence/algorithms/validation_member.json
+  evidence/algorithms/validation_summary_member.csv
+  evidence/algorithms/validation_summary_member.md
+  evidence/algorithms/ch7_observed_vs_shuffled_member.png

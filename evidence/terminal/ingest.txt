@@ -1,13 +1,14 @@
 $ uv run basket-analytics ingest
 Ingested Supermarket_dataset_PAI.csv (MD5 b0f5c26394ad0f9572606ff706097770)
 38,765 raw rows -> 38,006 basket lines (759 duplicate rows merged, 0 rejected)
-Loaded, cleaned and stored in 0.23 seconds
+Loaded, cleaned and stored in 0.22 seconds
 
 Cleaning report
   Raw rows                  38,765
   Rejected: missing_value        0
   Rejected: invalid_member       0
   Rejected: invalid_date         0
+  Rejected: invalid_item         0
   Duplicate groups             732
   Merged duplicate rows        759
   Basket lines              38,006
@@ -39,7 +40,7 @@ Database tables
   items            167
   baskets       14,963
   basket_items  38,006
-  import_runs        3
+  import_runs        4
 
 Outputs
   Database       data/processed/basket.db

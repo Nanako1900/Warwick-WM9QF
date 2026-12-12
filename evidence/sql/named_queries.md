@@ -134,7 +134,7 @@ Result: showing 10 of 24 rows (all of them in `Q05.csv`).
 
 | month | baskets | change |
 |---|---:|---:|
-| 2014-01 | 665 | NULL |
+| 2014-01 | 665 | - |
 | 2014-02 | 623 | -42 |
 | 2014-03 | 608 | -15 |
 | 2014-04 | 678 | 70 |
@@ -208,7 +208,8 @@ Pairs of items by the number of baskets containing both, each pair once (FR-4.6)
 Parameters: `:n` = `10`
 
 ```sql
-SELECT ia.name AS item_a, ib.name AS item_b, COUNT(*) AS baskets_together
+SELECT min(ia.name, ib.name) AS item_a, max(ia.name, ib.name) AS item_b,
+       COUNT(*) AS baskets_together
 FROM basket_items AS a
 JOIN basket_items AS b ON a.basket_id = b.basket_id AND a.item_id < b.item_id
 JOIN items AS ia ON ia.item_id = a.item_id
@@ -411,7 +412,10 @@ Sets of three items sharing at least :min_count baskets, by a three-way self-joi
 Parameters: `:min_count` = `10`, `:n` = `10`
 
 ```sql
-SELECT ia.name AS item_a, ib.name AS item_b, ic.name AS item_c, COUNT(*) AS baskets_together
+SELECT min(ia.name, ib.name, ic.name) AS item_a,
+       max(min(ia.name, ib.name), min(max(ia.name, ib.name), ic.name)) AS item_b,
+       max(ia.name, ib.name, ic.name) AS item_c,
+       COUNT(*) AS baskets_together
 FROM basket_items AS a
 JOIN basket_items AS b ON b.basket_id = a.basket_id AND a.item_id < b.item_id
 JOIN basket_items AS c ON c.basket_id = a.basket_id AND b.item_id < c.item_id
@@ -451,7 +455,8 @@ WITH member_items AS (
     FROM basket_items AS bi
     JOIN baskets AS b USING (basket_id)
 )
-SELECT ia.name AS item_a, ib.name AS item_b, COUNT(*) AS members_together
+SELECT min(ia.name, ib.name) AS item_a, max(ia.name, ib.name) AS item_b,
+       COUNT(*) AS members_together
 FROM member_items AS a
 JOIN member_items AS b ON a.member_id = b.member_id AND a.item_id < b.item_id
 JOIN items AS ia ON ia.item_id = a.item_id
